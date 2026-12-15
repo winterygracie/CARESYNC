@@ -143,9 +143,9 @@ export function WorkspaceProvider({ children }) {
 
   const can = useCallback((perm) => {
     if (!user) return false
-    // Nurse: strictly vitals only—cannot create visits, view full clinical history, or complete visits
+    // Nurse: read-only patient view; cannot create/save visits or record on patient chart
     if (isNurse(user)) {
-      return perm === 'visits.vitals' || perm === 'patients.read'
+      return perm === 'patients.read'
     }
     if (isController(user)) {
       return SYNC_PERM.test(perm)
@@ -158,7 +158,6 @@ export function WorkspaceProvider({ children }) {
       return (PERMISSIONS[user.role] || []).includes(perm)
     }
     if (isDoctor(user)) {
-      if (perm === 'visits.vitals') return false
       if (['patients.read', 'patients.history', 'visits.clinical', 'visits.complete'].includes(perm)) return true
     }
     const rolePerms = PERMISSIONS[user.role]
@@ -309,26 +308,12 @@ export function WorkspaceProvider({ children }) {
   }
 
   const updateVisit = (visit_id, data, markDone = false) => {
+    // Nurse cannot save or update patient chart visits
+    if (isNurse(user)) return null
+
     const target = visits.find((v) => v.visit_id === visit_id)
     if (!target) return null
 
-    // Nurse: strictly update vitals_json on the existing queued visit and keep queue_status 'waiting' for the Doctor
-    if (isNurse(user)) {
-      const updatedVitals = {
-        ...target,
-        vitals_json: {
-          ...(target.vitals_json || {}),
-          ...(data?.vitals_json || {}),
-        },
-        vitals_recorded_by: user?.id,
-        queue_status: 'waiting',
-        sync_status: status(),
-      }
-      setVisits((prev) => prev.map((v) => (v.visit_id === visit_id ? updatedVitals : v)))
-      return updatedVitals
-    }
-
-    // Doctor: preserve Nurse's recorded vitals_json while saving clinical notes, diagnosis, prescription & dispensing
     const updated = {
       ...target,
       attending_staff_id: isDoctor(user) ? user?.id : target.attending_staff_id,
@@ -352,10 +337,9 @@ export function WorkspaceProvider({ children }) {
   }
 
   const addVisit = (patient_id, data) => {
-    // Nurse CANNOT create new visits—vitals only onto existing BHW-logged visits
+    // Nurse cannot create or save visits
     if (isNurse(user)) return null
 
-    // Prevent duplicate "waiting" visits for the same patient
     const existingWaiting = visits.find(
       (v) => v.patient_id === patient_id && v.queue_status === 'waiting'
     )
@@ -373,7 +357,7 @@ export function WorkspaceProvider({ children }) {
       attending_staff_id: user?.id,
       visit_date: todayISO(),
       purpose_of_visit: data?.purpose_of_visit || '',
-      vitals_json: {},
+      vitals_json: data?.vitals_json || {},
       chief_complaint: data?.chief_complaint || '',
       diagnosis: isDoctor(user) ? (data?.diagnosis || '') : '',
       clinical_notes: isDoctor(user) ? (data?.clinical_notes || '') : '',
@@ -409,6 +393,16 @@ export function WorkspaceProvider({ children }) {
   const markVisitDone = (visit_id) => {
     setVisits((prev) =>
       prev.map((v) => (v.visit_id === visit_id ? { ...v, queue_status: 'done', sync_status: status() } : v))
+    )
+  }
+
+  const markPatientQueueDone = (patient_id) => {
+    setVisits((prev) =>
+      prev.map((v) =>
+        v.patient_id === patient_id && v.queue_status === 'waiting'
+          ? { ...v, queue_status: 'done', sync_status: status() }
+          : v
+      )
     )
   }
 
@@ -535,7 +529,7 @@ export function WorkspaceProvider({ children }) {
   const value = {
     user, signIn, signOut, can, canAccessDashboard, canAccessPatients, canAccessInventory, canAccessSync,
     patients, visits, batches, dispensing, adjustments, supplies, users: USERS,
-    registerPatient, addVisit, updateVisit, markVisitDone, receiveBatch, dispense, adjustStock,
+    registerPatient, addVisit, updateVisit, markVisitDone, markPatientQueueDone, receiveBatch, dispense, adjustStock,
     isOnline, simulateOffline, setSimulateOffline, syncing, pendingCount, lastSync, syncLog, runSync,
   }
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
