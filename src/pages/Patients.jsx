@@ -277,7 +277,7 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
           </p>
         </div>
 
-        {/* NURSE: Vitals only — never shows "+ New visit" */}
+        {/* NURSE: "Add vitals" on queued BHW-logged visit — never "+ New visit" */}
         {nurseRole ? (
           waitingVisit ? (
             <button
@@ -285,7 +285,7 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
               onClick={() => onContinueVisit(waitingVisit)}
               className="btn-dark py-2"
             >
-              <Thermometer className="h-4 w-4" /> Record vitals
+              <Thermometer className="h-4 w-4" /> Add vitals
             </button>
           ) : null
         ) : (
@@ -351,7 +351,7 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                             onClick={() => onContinueVisit(v)}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
                           >
-                            <Thermometer className="h-3.5 w-3.5" /> Record vitals
+                            <Thermometer className="h-3.5 w-3.5" /> Add vitals
                           </button>
                         )}
                         {doctorRole && (
