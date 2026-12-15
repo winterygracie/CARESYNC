@@ -135,6 +135,24 @@ export function WorkspaceProvider({ children }) {
     } catch {}
   }, [patients, visits, batches, dispensing, adjustments, supplies])
 
+  // Real-time sync across open tabs/roles (BHW -> Nurse / Doctor)
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== STATE_KEY || !e.newValue) return
+      try {
+        const next = JSON.parse(e.newValue)
+        if (Array.isArray(next.patients)) setPatients(next.patients)
+        if (Array.isArray(next.visits)) setVisits(next.visits)
+        if (Array.isArray(next.batches)) setBatches(next.batches)
+        if (Array.isArray(next.dispensing)) setDispensing(next.dispensing)
+        if (Array.isArray(next.adjustments)) setAdjustments(next.adjustments)
+        if (Array.isArray(next.customSupplies)) setSupplies(mergeSupplies(SUPPLIES, next.customSupplies))
+      } catch {}
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   useEffect(() => {
     const up = () => setOnline(true), down = () => setOnline(false)
     window.addEventListener('online', up); window.addEventListener('offline', down)
