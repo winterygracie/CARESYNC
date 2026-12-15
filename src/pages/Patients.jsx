@@ -3,16 +3,16 @@ import { useSearchParams } from 'react-router-dom'
 import { ArrowUpRight, CheckCircle2, ClipboardList, Clock, EyeOff, Pill, Plus, Search, Stethoscope, Thermometer, Users } from 'lucide-react'
 import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
 import VisitDialog from '../components/VisitDialog.jsx'
-import { fmtDate, initials, supplyById, userName, useWorkspace } from '../lib/workspace.jsx'
+import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
 
 export default function Patients() {
-  const { patients, visits, can, markVisitDone } = useWorkspace()
+  const { patients, visits, can, markVisitDone, user } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState('')
   const [queueOnly, setQueueOnly] = useState(false)
   const [selectedId, setSelectedId] = useState(null)
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
-  // visitFor = patient the dialog is for; continuingVisit = existing "waiting" visit to document (null = new visit)
+  // visitFor = patient the dialog is for; continuingVisit = existing "waiting" visit to update (null = new visit)
   const [visitFor, setVisitFor] = useState(null)
   const [continuingVisit, setContinuingVisit] = useState(null)
 
@@ -53,12 +53,18 @@ export default function Patients() {
     [selected, visits],
   )
 
+  const doctorRole = isDoctor(user)
+  const nurseRole = isNurse(user)
+
   const openNewVisit = (patient) => {
+    // Nurse cannot start a new visit; Doctor only
+    if (!doctorRole) return
     setContinuingVisit(null)
     setVisitFor(patient)
   }
 
   const openExistingVisit = (patient, visit) => {
+    if (!doctorRole && !nurseRole) return
     setContinuingVisit(visit)
     setVisitFor(patient)
   }
@@ -213,7 +219,6 @@ export default function Patients() {
         onClose={() => setRegisterOpen(false)}
         onDone={(id) => { setRegisterOpen(false); setSelectedId(id); setQ('') }}
       />
-      {/* `visit` is optional: when set, the dialog should load and update that waiting visit instead of creating a new one */}
       <VisitDialog patient={visitFor} visit={continuingVisit} onClose={closeVisitDialog} />
     </div>
   )
@@ -239,14 +244,14 @@ function QueueBadge({ status }) {
 }
 
 function PatientChart({ patient, onAddVisit, onContinueVisit }) {
-  const { visits, dispensing, can, markVisitDone } = useWorkspace()
+  const { visits, dispensing, supplies, batches, can, markVisitDone, user } = useWorkspace()
   const history = visits
     .filter((v) => v.patient_id === patient.patient_id)
     .sort((a, b) => b.visit_date.localeCompare(a.visit_date))
   const meds = dispensing.filter((d) => d.patient_id === patient.patient_id)
-  const clinical = can('patients.history')
-  const canAdd = can('visits.intake') || can('visits.vitals') || can('visits.clinical')
-  const canDocument = can('visits.clinical') // Doctor: may open and document an existing queued visit
+  const doctorRole = isDoctor(user)
+  const nurseRole = isNurse(user)
+  const canViewHistory = doctorRole || can('patients.history')
   const canComplete = can('visits.complete')
   const age = Math.floor((Date.now() - new Date(patient.dob)) / 3.15576e10)
 
@@ -275,12 +280,25 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
             {patient.gender} · {age} yrs · DOB {fmtDate(patient.dob)} · {patient.address} · {patient.contact_number || 'No contact recorded'}
           </p>
         </div>
-        {canAdd && (
-          waitingVisit && canDocument ? (
-            <button onClick={() => onContinueVisit(waitingVisit)} className="btn-dark py-2">
-              <Stethoscope className="h-4 w-4" /> Continue queued visit
-            </button>
-          ) : (
+
+        {waitingVisit && canComplete ? (
+          <button
+            type="button"
+            onClick={() => markVisitDone(waitingVisit.visit_id)}
+            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
+          >
+            <CheckCircle2 className="h-4 w-4" /> Mark as Done
+          </button>
+        ) : nurseRole && waitingVisit ? (
+          <button
+            type="button"
+            onClick={() => onContinueVisit(waitingVisit)}
+            className="btn-dark py-2"
+          >
+            <Thermometer className="h-4 w-4" /> Record vitals
+          </button>
+        ) : (
+          doctorRole && (
             <button onClick={onAddVisit} className="btn-dark py-2">
               <Plus className="h-4 w-4" /> New visit
             </button>
@@ -293,9 +311,9 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
           <h3 className="text-sm font-extrabold uppercase tracking-wide text-slate-500">
             Visit history · {history.length}
           </h3>
-          {!clinical && (
+          {!canViewHistory && (
             <span className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-500">
-              <EyeOff className="h-3 w-3" /> Clinical notes hidden for your role
+              <EyeOff className="h-3 w-3" /> Clinical history restricted to Doctor
             </span>
           )}
         </div>
@@ -330,19 +348,19 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                     </span>
                   </div>
 
-                  {isWaiting && (canDocument || canComplete) && (
+                  {isWaiting && (doctorRole || nurseRole || canComplete) && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-white px-3 py-2">
                       <span className="text-xs font-medium text-slate-600">
                         Patient is currently waiting in the clinical queue.
                       </span>
                       <div className="flex items-center gap-2">
-                        {canDocument && (
+                        {(doctorRole || nurseRole) && (
                           <button
                             type="button"
                             onClick={() => onContinueVisit(v)}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
                           >
-                            <Stethoscope className="h-3.5 w-3.5" /> Document visit
+                            <Stethoscope className="h-3.5 w-3.5" /> {doctorRole ? 'Document visit' : 'Record vitals'}
                           </button>
                         )}
                         {canComplete && (
@@ -358,22 +376,24 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                     </div>
                   )}
 
-                  {clinical ? (
+                  {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
+                    <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                      <Thermometer className="h-4 w-4 text-rose-400" />
+                      {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
+                      {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
+                      {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
+                      {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
+                    </div>
+                  )}
+
+                  {v.chief_complaint && (
+                    <p className="mt-2 text-xs text-slate-600">
+                      <b>Complaint:</b> {v.chief_complaint}
+                    </p>
+                  )}
+
+                  {canViewHistory && (
                     <>
-                      {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
-                        <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
-                          <Thermometer className="h-4 w-4 text-rose-400" />
-                          {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
-                          {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
-                          {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
-                          {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
-                        </div>
-                      )}
-                      {v.chief_complaint && (
-                        <p className="mt-2 text-xs text-slate-600">
-                          <b>Complaint:</b> {v.chief_complaint}
-                        </p>
-                      )}
                       {v.diagnosis && (
                         <p className="mt-1 text-xs text-slate-600">
                           <b>Diagnosis:</b> {v.diagnosis}
@@ -381,7 +401,7 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                       )}
                       {v.clinical_notes && (
                         <p className="mt-1 text-xs text-slate-600">
-                          <b>Notes:</b> {v.clinical_notes}
+                          <b>Clinical notes:</b> {v.clinical_notes}
                         </p>
                       )}
                       {v.prescription_notes && (
@@ -396,17 +416,13 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                           </p>
                           <ul className="space-y-1.5">
                             {vm.map((d) => (
-                              <DispensedItem key={d.transaction_id} d={d} />
+                              <DispensedItem key={d.transaction_id} d={d} supplies={supplies} batches={batches} />
                             ))}
                           </ul>
                         </div>
                       )}
                     </>
-                  ) : v.chief_complaint && can('visits.intake') ? (
-                    <p className="mt-2 text-xs text-slate-600">
-                      <b>Intake:</b> {v.chief_complaint}
-                    </p>
-                  ) : null}
+                  )}
                 </div>
               </li>
             )
@@ -417,36 +433,30 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
   )
 }
 
-/**
- * One dispensed medicine: name, type/form, dosage/instructions, quantity.
- * Field names are read defensively because the schemas may differ.
- * Rename any of them to match your actual data.
- */
-function DispensedItem({ d }) {
-  const s = supplyById(d.supply_id) || {}
+function DispensedItem({ d, supplies, batches }) {
+  const s = supplies.find((item) => item.supply_id === d.supply_id) || {}
+  const b = batches.find((batch) => batch.batch_id === d.batch_id) || {}
 
-  // TEMPORARY: open the browser console (F12) to see your real field names, then delete this line
-  console.log('dispensing record:', d, 'supply item:', s)
-
-  const name = s.item_name || s.name || s.medicine_name || s.generic_name || 'Unknown item'
-  const type =
-    s.form || s.dosage_form || s.type || s.item_type || s.category || s.classification || null
-  const strength = s.strength || s.dosage || s.dose || null
-  const instructions =
-    d.dosage_instructions || d.instructions || d.directions || d.sig || d.dosage || d.remarks || d.notes || null
-  const unit = s.unit || s.uom || d.unit || ''
+  const name = s.item_name || s.name || s.medicine_name || 'Unknown item'
+  const type = d.dosage_form || s.dosage_form || s.form || s.category || null
+  const instructions = d.dosage_instructions || d.instructions || null
+  const unit = s.unit || s.uom || ''
   const qty = d.quantity_dispensed ?? d.quantity ?? d.qty
 
   return (
     <li className="rounded-lg bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900 ring-1 ring-emerald-100">
       <p className="text-xs font-bold">{name}</p>
       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
+        {b.batch_number && (
+          <>
+            <dt className="font-semibold text-emerald-700">Batch</dt>
+            <dd>{b.batch_number} {b.expiration_date ? `(Exp ${b.expiration_date})` : ''}</dd>
+          </>
+        )}
         <dt className="font-semibold text-emerald-700">Type / form</dt>
-        <dd>{[type, strength].filter(Boolean).join(' · ') || 'Not recorded'}</dd>
-
+        <dd>{type || 'Not recorded'}</dd>
         <dt className="font-semibold text-emerald-700">Dosage / instructions</dt>
         <dd>{instructions || 'Not recorded'}</dd>
-
         <dt className="font-semibold text-emerald-700">Quantity</dt>
         <dd>{qty != null ? `${qty}${unit ? ` ${unit}` : ''}` : 'Not recorded'}</dd>
       </dl>
