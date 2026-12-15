@@ -6,6 +6,7 @@ import {
   ClipboardList,
   Clock,
   EyeOff,
+  Pencil,
   Pill,
   Plus,
   Search,
@@ -15,8 +16,8 @@ import {
 import Modal from '../components/Modal.jsx'
 import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
 import VisitDialog from '../components/VisitDialog.jsx'
-import { VISIT_PURPOSES } from '../data/fixtures.js'
-import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
+import { DEFAULT_ADDRESS, VISIT_PURPOSES } from '../data/fixtures.js'
+import { fmtDate, initials, isBhw, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
 
 const fmtLongDate = (iso) =>
   iso
@@ -36,6 +37,7 @@ export default function Patients() {
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
   const [visitFor, setVisitFor] = useState(null)
   const [vitalsFor, setVitalsFor] = useState(null)
+  const [editDetailsFor, setEditDetailsFor] = useState(null)
 
   useEffect(() => {
     if (params.get('register')) setParams({}, { replace: true })
@@ -71,8 +73,9 @@ export default function Patients() {
   }, [patients, q, queueOnly, queuedPatientIds])
 
   const selected = patients.find((p) => p.patient_id === selectedId)
-  const doctorRole = isDoctor(user) && !isNurse(user)
-  const nurseRole = isNurse(user) && !isDoctor(user)
+  const doctorRole = isDoctor(user) && !isNurse(user) && !isBhw(user)
+  const nurseRole = isNurse(user) && !isDoctor(user) && !isBhw(user)
+  const bhwRole = isBhw(user) && !isNurse(user) && !isDoctor(user)
 
   const handleMarkPatientDone = (patientId) => {
     if (!doctorRole) return
@@ -195,6 +198,7 @@ export default function Patients() {
             patient={selected}
             onAddVisit={() => doctorRole && setVisitFor(selected)}
             onAddVitals={() => nurseRole && setVitalsFor(selected)}
+            onEditDetails={() => bhwRole && setEditDetailsFor(selected)}
             onMarkDone={() => handleMarkPatientDone(selected.patient_id)}
           />
         ) : (
@@ -223,7 +227,122 @@ export default function Patients() {
       />
       {doctorRole && <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />}
       {nurseRole && <NurseVitalsModal patient={vitalsFor} onClose={() => setVitalsFor(null)} />}
+      {bhwRole && (
+        <BhwEditDetailsModal patient={editDetailsFor} onClose={() => setEditDetailsFor(null)} />
+      )}
     </div>
+  )
+}
+
+function BhwEditDetailsModal({ patient, onClose }) {
+  const { updatePatient, visits, user } = useWorkspace()
+  const [f, setF] = useState({
+    first_name: '',
+    last_name: '',
+    gender: '',
+    dob: '',
+    contact_number: '',
+    address: '',
+  })
+
+  useEffect(() => {
+    if (!patient) return
+    setF({
+      first_name: patient.first_name || '',
+      last_name: patient.last_name || '',
+      gender: patient.gender || '',
+      dob: patient.dob || '',
+      contact_number: patient.contact_number || '',
+      address: patient.address || DEFAULT_ADDRESS,
+    })
+  }, [patient])
+
+  if (!patient || !isBhw(user) || isNurse(user) || isDoctor(user)) return null
+
+  const hasHistory = visits.some((v) => v.patient_id === patient.patient_id)
+  const isPriorPatient = hasHistory || patient.patient_type === 'returning'
+  if (!isPriorPatient) return null
+
+  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
+
+  const save = (e) => {
+    e.preventDefault()
+    if (!isBhw(user) || isNurse(user) || isDoctor(user) || !isPriorPatient) return
+    updatePatient(patient.patient_id, f)
+    onClose()
+  }
+
+  return (
+    <Modal open onClose={onClose} width="max-w-lg" label="Edit patient details">
+      <form onSubmit={save}>
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          {user?.role} · Prior Patient Details
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Edit details · {patient.first_name} {patient.last_name}
+        </h2>
+        <p className="text-sm text-slate-500">
+          Update demographics and contact information for {patient.patient_id}.
+        </p>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div>
+            <label className="label">First name</label>
+            <input type="text" className="input" value={f.first_name} onChange={set('first_name')} required />
+          </div>
+
+          <div>
+            <label className="label">Last name</label>
+            <input type="text" className="input" value={f.last_name} onChange={set('last_name')} required />
+          </div>
+
+          <div>
+            <label className="label">Gender</label>
+            <select className="input" value={f.gender} onChange={set('gender')}>
+              <option value="">Select gender</option>
+              <option value="Female">Female</option>
+              <option value="Male">Male</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="label">Date of Birth</label>
+            <input type="date" className="input" value={f.dob} onChange={set('dob')} />
+          </div>
+
+          <div>
+            <label className="label">Contact Number</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="e.g., 09171234501"
+              value={f.contact_number}
+              onChange={set('contact_number')}
+            />
+          </div>
+
+          <div>
+            <label className="label">Address</label>
+            <input
+              type="text"
+              className="input"
+              placeholder={DEFAULT_ADDRESS}
+              value={f.address}
+              onChange={set('address')}
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" className="btn-dark py-2">
+            Save details
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -376,18 +495,20 @@ function QueueBadge({ status }) {
   )
 }
 
-function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
+function PatientChart({ patient, onAddVisit, onAddVitals, onEditDetails, onMarkDone }) {
   const { visits, dispensing, supplies, batches, user } = useWorkspace()
   const history = visits
     .filter((v) => v.patient_id === patient.patient_id)
     .sort((a, b) => b.visit_date.localeCompare(a.visit_date))
   const meds = dispensing.filter((d) => d.patient_id === patient.patient_id)
-  const doctorRole = isDoctor(user) && !isNurse(user)
-  const nurseRole = isNurse(user) && !isDoctor(user)
+  const doctorRole = isDoctor(user) && !isNurse(user) && !isBhw(user)
+  const nurseRole = isNurse(user) && !isDoctor(user) && !isBhw(user)
+  const bhwRole = isBhw(user) && !isNurse(user) && !isDoctor(user)
   const canViewHistory = doctorRole
   const age = patient.dob ? Math.floor((Date.now() - new Date(patient.dob).getTime()) / 3.15576e10) : null
 
-  const isReturning = history.length >= 1
+  const isReturning = history.length >= 1 || patient.patient_type === 'returning'
+  const canBhwEditPrior = bhwRole && isReturning
   const hasWaitingVisit = history.some((v) => v.queue_status === 'waiting')
   const latestWithVitals = history.find((v) => v.vitals_json && Object.keys(v.vitals_json).length > 0)
 
@@ -403,7 +524,7 @@ function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
           </span>
         </div>
 
-        {/* Patient identity row with Add vitals button aligned on the far right for Nurse only */}
+        {/* Patient identity row with action button aligned on the far right */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
             <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-extrabold text-white shadow-sm">
@@ -461,9 +582,20 @@ function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
 
         {/* CareSync-styled Patient Details Card */}
         <div className="mt-6 rounded-2xl border border-indigo-100/90 bg-slate-50/70 p-5">
-          <p className="tracked text-[10px] font-bold uppercase text-indigo-900/60">
-            Patient details
-          </p>
+          <div className="flex items-center justify-between gap-2">
+            <p className="tracked text-[10px] font-bold uppercase text-indigo-900/60">
+              Patient details
+            </p>
+            {canBhwEditPrior && (
+              <button
+                type="button"
+                onClick={onEditDetails}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-deep shadow-xs transition hover:bg-indigo-50"
+              >
+                <Pencil className="h-3.5 w-3.5" /> Edit details
+              </button>
+            )}
+          </div>
           <dl className="mt-3 space-y-2.5 text-sm">
             <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-slate-100 bg-white px-4 py-2.5">
               <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">Gender</dt>
