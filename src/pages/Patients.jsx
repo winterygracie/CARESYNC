@@ -124,7 +124,7 @@ export default function Patients() {
         </div>
       </div>
 
-      <div className="mt-3 grid gap-6 lg:grid-cols-[1fr_1.15fr]">
+      <div className="mt-4 grid gap-6 lg:grid-cols-[0.85fr_1.45fr]">
         <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-sm">
           <div className="flex items-end justify-between bg-gradient-to-r from-indigo-100 to-sky-100 px-5 py-4">
             <div>
@@ -139,7 +139,7 @@ export default function Patients() {
               {queuedPatientIds.size > 0 ? 'Queued first' : 'Patient ID · A–Z'}
             </p>
           </div>
-          <ul className="max-h-[560px] divide-y divide-slate-100 overflow-y-auto">
+          <ul className="max-h-[640px] divide-y divide-slate-100 overflow-y-auto">
             {results.map((p) => {
               const inQueue = queuedPatientIds.has(p.patient_id)
               return (
@@ -184,14 +184,14 @@ export default function Patients() {
             onMarkDone={() => handleMarkPatientDone(selected.patient_id)}
           />
         ) : (
-          <section className="grid place-items-center rounded-2xl bg-sky-50 p-10 text-center">
+          <section className="grid min-h-[460px] place-items-center rounded-2xl border border-indigo-100 bg-sky-50/70 p-12 text-center">
             <div>
-              <span className="mx-auto grid h-12 w-12 place-items-center rounded-xl bg-white text-indigo-600 shadow-sm">
-                <Users className="h-5 w-5" />
+              <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-white text-indigo-600 shadow-sm">
+                <Users className="h-6 w-6" />
               </span>
-              <h3 className="mt-4 text-lg font-extrabold">Select a patient</h3>
-              <p className="mx-auto mt-1 max-w-xs text-sm text-slate-500">
-                Choose a patient from the directory to review their profile and visit history.
+              <h3 className="mt-4 text-xl font-extrabold">Select a patient</h3>
+              <p className="mx-auto mt-1.5 max-w-sm text-sm text-slate-500">
+                Choose a patient from the directory to open their clinical chart and review visit history.
               </p>
             </div>
           </section>
@@ -219,14 +219,14 @@ function Pending() {
 function QueueBadge({ status }) {
   if (status === 'waiting') {
     return (
-      <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-700">
-        <Clock className="h-2.5 w-2.5" /> In Queue
+      <span className="inline-flex items-center gap-1 rounded-full bg-sky-100 px-2.5 py-0.5 text-[11px] font-bold text-sky-700">
+        <Clock className="h-3 w-3" /> In Queue
       </span>
     )
   }
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-700">
-      <CheckCircle2 className="h-2.5 w-2.5" /> Done
+    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+      <CheckCircle2 className="h-3 w-3" /> Done
     </span>
   )
 }
@@ -243,94 +243,150 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
 
   const isReturning = history.length >= 1
   const hasWaitingVisit = history.some((v) => v.queue_status === 'waiting')
+  const latestWithVitals = history.find((v) => v.vitals_json && Object.keys(v.vitals_json).length > 0)
 
   return (
-    <section className="card rise overflow-hidden">
-      <div className="flex flex-wrap items-start gap-4 border-b border-slate-100 p-6">
-        <span className="grid h-14 w-14 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-500 text-lg font-extrabold text-white">
-          {initials(`${patient.first_name} ${patient.last_name}`)}
-        </span>
-        <div className="min-w-0 flex-1">
-          <h2 className="flex items-center gap-2 text-2xl font-extrabold">
-            {patient.first_name} {patient.last_name}
-            {patient.sync_status === 'pending' && <Pending />}
-          </h2>
-          <p className="flex flex-wrap items-center gap-2 font-mono text-sm font-bold text-indigo-600">
-            {patient.patient_id}
-            <span className="rounded-full bg-slate-100 px-2 py-0.5 font-sans text-[10px] font-bold text-slate-600">
-              {isReturning ? 'Returning · Prior History' : 'First-Time Patient'}
-            </span>
-          </p>
-          <p className="mt-1 text-xs text-slate-500">
-            {patient.gender} · {age} yrs · DOB {fmtDate(patient.dob)} · {patient.address} ·{' '}
-            {patient.contact_number || 'No contact recorded'}
-          </p>
+    <section className="card rise overflow-hidden border border-indigo-100 shadow-md">
+      {/* Top Clinical Chart Banner */}
+      <div className="border-b border-slate-200/80 bg-gradient-to-r from-indigo-50/90 via-white to-sky-50/70 px-7 pt-6 pb-6">
+        <div className="flex items-center justify-between gap-2 border-b border-indigo-100/80 pb-4">
+          <span className="tracked text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
+            Patient Clinical Chart
+          </span>
+          <span className="font-mono text-xs font-bold text-slate-500">
+            Record ID: <b className="text-indigo-deep">{patient.patient_id}</b>
+          </span>
         </div>
 
-        {doctorRole && (
-          <div className="flex flex-wrap items-center gap-2">
-            {hasWaitingVisit ? (
-              <button
-                type="button"
-                onClick={onMarkDone}
-                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-700"
-              >
-                <CheckCircle2 className="h-4 w-4" /> Mark as Done
-              </button>
-            ) : (
-              <button type="button" onClick={onAddVisit} className="btn-dark py-2">
-                <Plus className="h-4 w-4" /> New visit
-              </button>
-            )}
+        <div className="mt-5 flex flex-wrap items-center gap-5">
+          <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-extrabold text-white shadow-sm">
+            {initials(`${patient.first_name} ${patient.last_name}`)}
+          </span>
+
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-3xl font-extrabold tracking-tight text-ink">
+                {patient.first_name} {patient.last_name}
+              </h2>
+              <span className="rounded-full bg-indigo-100/80 px-3 py-1 text-xs font-bold text-indigo-800">
+                {isReturning ? 'Returning · Prior History' : 'First-Time Patient'}
+              </span>
+              {patient.sync_status === 'pending' && <Pending />}
+            </div>
+            <p className="mt-1 font-mono text-sm font-bold text-indigo-600">{patient.patient_id}</p>
+          </div>
+
+          {doctorRole && (
+            <div className="flex flex-wrap items-center gap-2">
+              {hasWaitingVisit ? (
+                <button
+                  type="button"
+                  onClick={onMarkDone}
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-700"
+                >
+                  <CheckCircle2 className="h-4 w-4" /> Mark as Done
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={onAddVisit}
+                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-5 py-3 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
+                >
+                  <Plus className="h-4 w-4" /> New visit
+                </button>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* Structured Patient Demographics Grid */}
+        <dl className="mt-6 grid grid-cols-2 gap-4 rounded-xl border border-slate-200/80 bg-white p-4 sm:grid-cols-4">
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Sex &amp; Age</dt>
+            <dd className="mt-1 text-sm font-bold text-ink">
+              {patient.gender || '—'} · {Number.isFinite(age) ? `${age} yrs` : '—'}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Date of Birth</dt>
+            <dd className="mt-1 text-sm font-bold text-ink">{fmtDate(patient.dob)}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Contact No.</dt>
+            <dd className="mt-1 text-sm font-bold text-ink">{patient.contact_number || 'Not recorded'}</dd>
+          </div>
+          <div>
+            <dt className="text-[10px] font-bold uppercase tracking-wider text-slate-400">Address</dt>
+            <dd className="mt-1 truncate text-sm font-bold text-ink" title={patient.address}>
+              {patient.address || '—'}
+            </dd>
+          </div>
+        </dl>
+
+        {/* Latest Recorded Vitals Strip */}
+        {canViewHistory && latestWithVitals && (
+          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-rose-100 bg-rose-50/50 px-4 py-2.5 text-xs">
+            <span className="mr-1 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
+              <Thermometer className="h-3.5 w-3.5" /> Latest Vitals ({fmtDate(latestWithVitals.visit_date)}):
+            </span>
+            {latestWithVitals.vitals_json.bp && <Vital k="BP" v={latestWithVitals.vitals_json.bp} />}
+            {latestWithVitals.vitals_json.temp && <Vital k="Temp" v={`${latestWithVitals.vitals_json.temp}°C`} />}
+            {latestWithVitals.vitals_json.weight && <Vital k="Wt" v={`${latestWithVitals.vitals_json.weight} kg`} />}
+            {latestWithVitals.vitals_json.pulse && <Vital k="Pulse" v={`${latestWithVitals.vitals_json.pulse} bpm`} />}
           </div>
         )}
       </div>
 
-      <div className="p-6">
+      {/* Clinical Encounter History */}
+      <div className="p-7">
         <div className="flex items-center justify-between">
-          <h3 className="text-sm font-extrabold uppercase tracking-wide text-slate-500">
-            Visit history · {history.length}
+          <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-600">
+            Clinical Encounter History · {history.length}
           </h3>
           {!canViewHistory && (
-            <span className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-500">
-              <EyeOff className="h-3 w-3" /> Clinical chart records restricted to Doctor
+            <span className="flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-500">
+              <EyeOff className="h-3.5 w-3.5" /> Clinical chart records restricted to Doctor
             </span>
           )}
         </div>
+
         {history.length === 0 && (
-          <p className="mt-4 rounded-xl bg-slate-50 p-5 text-sm text-slate-500">No visits recorded yet.</p>
+          <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
+            No clinical encounters recorded yet.
+          </p>
         )}
-        <ol className="relative mt-4 space-y-4 border-l-2 border-indigo-100 pl-5">
+
+        <ol className="relative mt-5 space-y-5 border-l-2 border-indigo-100 pl-6">
           {history.map((v) => {
             const vm = meds.filter((d) => d.visit_id === v.visit_id)
             const isWaiting = v.queue_status === 'waiting'
             return (
               <li key={v.visit_id} className="relative">
                 <span
-                  className={`absolute -left-[27px] top-1.5 h-3 w-3 rounded-full border-2 border-white ring-2 ${
-                    isWaiting ? 'bg-sky-500 ring-sky-100' : 'bg-indigo-500 ring-indigo-100'
+                  className={`absolute -left-[31px] top-2 h-3.5 w-3.5 rounded-full border-2 border-white ring-2 ${
+                    isWaiting ? 'bg-sky-500 ring-sky-200' : 'bg-indigo-600 ring-indigo-100'
                   }`}
                 />
                 <div
-                  className={`rounded-xl border p-4 ${
-                    isWaiting ? 'border-sky-200 bg-sky-50/40' : 'border-slate-100 bg-slate-50/50'
+                  className={`rounded-2xl border p-5 transition ${
+                    isWaiting ? 'border-sky-200 bg-sky-50/40' : 'border-slate-200/80 bg-slate-50/50'
                   }`}
                 >
-                  <div className="flex flex-wrap items-center gap-2">
-                    <p className="text-sm font-bold">{fmtDate(v.visit_date)}</p>
-                    <span className="rounded-md bg-indigo-50 px-2 py-0.5 text-[11px] font-bold text-indigo-700">
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <p className="text-base font-extrabold text-ink">{fmtDate(v.visit_date)}</p>
+                    <span className="rounded-lg bg-indigo-100/80 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
                       {v.purpose_of_visit}
                     </span>
                     <QueueBadge status={v.queue_status || 'done'} />
                     {v.sync_status === 'pending' && <Pending />}
-                    <span className="ml-auto text-[11px] text-slate-400">
-                      {userName(v.attending_staff_id)}
+                    <span className="ml-auto text-xs font-medium text-slate-500">
+                      Attending: <b className="text-slate-700">{userName(v.attending_staff_id)}</b>
                     </span>
                   </div>
 
                   {isWaiting && (
-                    <div className="mt-3 rounded-lg border border-sky-200 bg-white px-3 py-2">
-                      <span className="text-xs font-medium text-slate-600">
+                    <div className="mt-3 rounded-xl border border-sky-200 bg-white px-3.5 py-2.5">
+                      <span className="text-xs font-semibold text-sky-800">
                         Patient is currently waiting in the clinical queue.
                       </span>
                     </div>
@@ -339,7 +395,7 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
                   {canViewHistory && (
                     <>
                       {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
-                        <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+                        <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
                           <Thermometer className="h-4 w-4 text-rose-400" />
                           {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
                           {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
@@ -348,32 +404,38 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
                         </div>
                       )}
 
-                      {v.chief_complaint && (
-                        <p className="mt-2 text-xs text-slate-600">
-                          <b>Complaint:</b> {v.chief_complaint}
-                        </p>
-                      )}
-                      {v.diagnosis && (
-                        <p className="mt-1 text-xs text-slate-600">
-                          <b>Diagnosis:</b> {v.diagnosis}
-                        </p>
-                      )}
-                      {v.clinical_notes && (
-                        <p className="mt-1 text-xs text-slate-600">
-                          <b>Clinical notes:</b> {v.clinical_notes}
-                        </p>
-                      )}
-                      {v.prescription_notes && (
-                        <p className="mt-1 flex items-center gap-1 text-xs text-slate-600">
-                          <ClipboardList className="h-3 w-3" /> {v.prescription_notes}
-                        </p>
-                      )}
-                      {vm.length > 0 && (
-                        <div className="mt-3">
-                          <p className="mb-1.5 flex items-center gap-1 text-[11px] font-bold text-emerald-700">
-                            <Pill className="h-3 w-3" /> Dispensed medicines ({vm.length})
+                      <div className="mt-3.5 space-y-1.5 text-sm text-slate-700">
+                        {v.chief_complaint && (
+                          <p>
+                            <b className="text-slate-900">Chief Complaint:</b> {v.chief_complaint}
                           </p>
-                          <ul className="space-y-1.5">
+                        )}
+                        {v.diagnosis && (
+                          <p>
+                            <b className="text-slate-900">Diagnosis:</b> {v.diagnosis}
+                          </p>
+                        )}
+                        {v.clinical_notes && (
+                          <p>
+                            <b className="text-slate-900">Clinical Notes:</b> {v.clinical_notes}
+                          </p>
+                        )}
+                        {v.prescription_notes && (
+                          <p className="flex items-center gap-1.5 pt-0.5">
+                            <ClipboardList className="h-4 w-4 shrink-0 text-indigo-500" />
+                            <span>
+                              <b className="text-slate-900">Rx / Instructions:</b> {v.prescription_notes}
+                            </span>
+                          </p>
+                        )}
+                      </div>
+
+                      {vm.length > 0 && (
+                        <div className="mt-4 border-t border-slate-200/70 pt-3.5">
+                          <p className="mb-2 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-emerald-700">
+                            <Pill className="h-3.5 w-3.5" /> Dispensed Medicines ({vm.length})
+                          </p>
+                          <ul className="grid gap-2 sm:grid-cols-2">
                             {vm.map((d) => (
                               <DispensedItem key={d.transaction_id} d={d} supplies={supplies} batches={batches} />
                             ))}
@@ -403,8 +465,8 @@ function DispensedItem({ d, supplies, batches }) {
   const qty = d.quantity_dispensed ?? d.quantity ?? d.qty
 
   return (
-    <li className="rounded-lg bg-emerald-50 px-3 py-2 text-[11px] text-emerald-900 ring-1 ring-emerald-100">
-      <p className="text-xs font-bold">{name}</p>
+    <li className="rounded-lg bg-emerald-50 px-3 py-2.5 text-xs text-emerald-900 ring-1 ring-emerald-100">
+      <p className="text-sm font-bold">{name}</p>
       <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
         {b.batch_number && (
           <>
@@ -426,7 +488,7 @@ function DispensedItem({ d, supplies, batches }) {
 }
 
 const Vital = ({ k, v }) => (
-  <span className="rounded-md bg-white px-2 py-0.5 ring-1 ring-slate-200">
+  <span className="rounded-md bg-white px-2.5 py-1 ring-1 ring-slate-200">
     <b className="text-slate-500">{k}</b> {v}
   </span>
 )
