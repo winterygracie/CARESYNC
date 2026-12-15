@@ -217,11 +217,20 @@ export function WorkspaceProvider({ children }) {
         return false
       }
       if (isClerk(user)) {
+        if (
+          perm === 'dispensing.create' ||
+          perm === 'inventory.dispense' ||
+          perm === 'patients.read'
+        ) {
+          return true
+        }
         if (!INVENTORY_PERM.test(perm)) return false
         return (PERMISSIONS[user.role] || []).includes(perm)
       }
       if (isDoctor(user)) {
-        if (['patients.read', 'patients.history', 'visits.clinical', 'visits.complete'].includes(perm)) return true
+        if (['patients.read', 'patients.history', 'visits.clinical', 'visits.complete'].includes(perm)) {
+          return true
+        }
       }
       const rolePerms = PERMISSIONS[user.role]
       if (Array.isArray(rolePerms)) {
@@ -254,7 +263,8 @@ export function WorkspaceProvider({ children }) {
     setUser(null)
   }, [])
 
-  const log = (kind, message) => setSyncLog((l) => [{ id: uuid(), at: new Date(), kind, message }, ...l].slice(0, 40))
+  const log = (kind, message) =>
+    setSyncLog((l) => [{ id: uuid(), at: new Date(), kind, message }, ...l].slice(0, 40))
   const status = () => (isOnline ? 'synced' : 'pending')
 
   const registerPatient = (data) => {
@@ -283,7 +293,9 @@ export function WorkspaceProvider({ children }) {
       sync_status: status(),
     }
     setPatients((p) => [patient, ...p])
-    if (temp) log('pending', `Patient ${patient.first_name} ${patient.last_name} saved offline as ${patient_id}`)
+    if (temp) {
+      log('pending', `Patient ${patient.first_name} ${patient.last_name} saved offline as ${patient_id}`)
+    }
     return patient
   }
 
@@ -322,7 +334,8 @@ export function WorkspaceProvider({ children }) {
     if (existingWaiting) {
       const updated = {
         ...existingWaiting,
-        purpose_of_visit: data?.purpose_of_visit || existingWaiting.purpose_of_visit || 'General consultation',
+        purpose_of_visit:
+          data?.purpose_of_visit || existingWaiting.purpose_of_visit || 'General consultation',
         priority: data?.priority || existingWaiting.priority || 'routine',
         chief_complaint: data?.chief_complaint?.trim() || existingWaiting.chief_complaint,
         sync_status: status(),
@@ -374,6 +387,7 @@ export function WorkspaceProvider({ children }) {
     )
   }
 
+  // Administrative Clerk dispenses medicine using FEFO allocation
   const dispense = useCallback(
     ({
       supply_id,
@@ -385,6 +399,8 @@ export function WorkspaceProvider({ children }) {
       patient_id = null,
       visit_id = null,
     }) => {
+      if (!isClerk(user)) return { ok: false, available: 0, allocations: [] }
+
       const qty = Number(quantity)
       if (!supply_id || qty <= 0) return { ok: false, available: 0, allocations: [] }
 
@@ -453,7 +469,7 @@ export function WorkspaceProvider({ children }) {
         allocations,
       }
     },
-    [batches, isOnline, user?.id], // eslint-disable-line
+    [batches, isOnline, user], // eslint-disable-line
   )
 
   const recordVitals = (patient_id, data) => {
@@ -525,7 +541,7 @@ export function WorkspaceProvider({ children }) {
 
   // Doctor updates diagnosis, clinical notes, and prescription notes (no medicine dispensing)
   const updateVisit = (visit_id, data, markDone = false) => {
-    if (isNurse(user)) return null
+    if (isNurse(user) || isClerk(user)) return null
 
     const target = visits.find((v) => v.visit_id === visit_id)
     if (!target) return null
@@ -556,7 +572,7 @@ export function WorkspaceProvider({ children }) {
 
   // Doctor records a new diagnosis encounter (preserves prior encounters in history)
   const addVisit = (patient_id, data) => {
-    if (isNurse(user)) return null
+    if (isNurse(user) || isClerk(user)) return null
 
     const existingWaiting = visits.find(
       (v) => v.patient_id === patient_id && v.queue_status === 'waiting',
@@ -634,10 +650,14 @@ export function WorkspaceProvider({ children }) {
     expiration_date,
     quantity,
   }) => {
+    if (!isClerk(user)) return null
+
     const trimmedName = (item_name || '').trim()
     const matchedSupply =
       supplies.find((s) => s.supply_id === supply_id) ||
-      (trimmedName ? supplies.find((s) => s.item_name.toLowerCase() === trimmedName.toLowerCase()) : null)
+      (trimmedName
+        ? supplies.find((s) => s.item_name.toLowerCase() === trimmedName.toLowerCase())
+        : null)
 
     const isNewSupply = !matchedSupply && Boolean(trimmedName)
     const resolvedSupplyId =
@@ -689,6 +709,8 @@ export function WorkspaceProvider({ children }) {
   }
 
   const adjustStock = ({ batch_id, adjusted_qty, reason, note }) => {
+    if (!isClerk(user)) return null
+
     const batch = batches.find((b) => b.batch_id === batch_id)
     if (!batch) return null
     seq.current.adjust += 1
@@ -704,7 +726,9 @@ export function WorkspaceProvider({ children }) {
       adjusted_at: new Date().toISOString(),
     }
     setAdjustments((a) => [row, ...a])
-    setBatches((bs) => bs.map((b) => (b.batch_id === batch_id ? { ...b, quantity_on_hand: nextQty } : b)))
+    setBatches((bs) =>
+      bs.map((b) => (b.batch_id === batch_id ? { ...b, quantity_on_hand: nextQty } : b)),
+    )
     return row
   }
 
