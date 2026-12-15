@@ -326,7 +326,8 @@ export function WorkspaceProvider({ children }) {
       diagnosis: isDoctor(user) ? (data?.diagnosis ?? target.diagnosis) : target.diagnosis,
       clinical_notes: isDoctor(user) ? (data?.clinical_notes ?? target.clinical_notes) : target.clinical_notes,
       prescription_notes: isDoctor(user) ? (data?.prescription_notes ?? target.prescription_notes) : target.prescription_notes,
-      queue_status: markDone || isDoctor(user) ? 'done' : (target.queue_status || 'waiting'),
+      // Stay 'waiting' in queue until Doctor explicitly clicks "Mark as Done"
+      queue_status: markDone ? 'done' : (target.queue_status || 'waiting'),
       sync_status: status(),
     }
 
@@ -336,7 +337,7 @@ export function WorkspaceProvider({ children }) {
     return updated
   }
 
-  const addVisit = (patient_id, data) => {
+  const addVisit = (patient_id, data, markDone = false) => {
     // Nurse cannot create or save visits
     if (isNurse(user)) return null
 
@@ -344,7 +345,7 @@ export function WorkspaceProvider({ children }) {
       (v) => v.patient_id === patient_id && v.queue_status === 'waiting'
     )
     if (existingWaiting) {
-      return updateVisit(existingWaiting.visit_id, data, isDoctor(user))
+      return updateVisit(existingWaiting.visit_id, data, markDone)
     }
 
     seq.current.visit += 1
@@ -362,7 +363,7 @@ export function WorkspaceProvider({ children }) {
       diagnosis: isDoctor(user) ? (data?.diagnosis || '') : '',
       clinical_notes: isDoctor(user) ? (data?.clinical_notes || '') : '',
       prescription_notes: isDoctor(user) ? (data?.prescription_notes || '') : '',
-      queue_status: isDoctor(user) ? 'done' : 'waiting',
+      queue_status: markDone ? 'done' : 'waiting',
       sync_status: status(),
     }
 
