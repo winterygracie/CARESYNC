@@ -143,9 +143,8 @@ export function WorkspaceProvider({ children }) {
 
   const can = useCallback((perm) => {
     if (!user) return false
-    // Nurse: read-only patient view; cannot create/save visits or record on patient chart
     if (isNurse(user)) {
-      return perm === 'patients.read'
+      return perm === 'patients.read' || perm === 'visits.vitals'
     }
     if (isController(user)) {
       return SYNC_PERM.test(perm)
@@ -307,8 +306,72 @@ export function WorkspaceProvider({ children }) {
     }
   }
 
+  const recordVitals = (patient_id, data) => {
+    if (!isNurse(user) && !isDoctor(user)) return null
+
+    const nextVitals = {
+      ...(data?.bp ? { bp: String(data.bp).trim() } : {}),
+      ...(data?.temp !== '' && data?.temp != null ? { temp: String(data.temp).trim() } : {}),
+      ...(data?.weight !== '' && data?.weight != null ? { weight: String(data.weight).trim() } : {}),
+      ...(data?.pulse !== '' && data?.pulse != null ? { pulse: String(data.pulse).trim() } : {}),
+    }
+
+    const existingWaiting = visits.find(
+      (v) => v.patient_id === patient_id && v.queue_status === 'waiting'
+    )
+
+    if (existingWaiting) {
+      const updated = {
+        ...existingWaiting,
+        vitals_json: {
+          ...(existingWaiting.vitals_json || {}),
+          ...nextVitals,
+        },
+        chief_complaint: data?.chief_complaint?.trim() || existingWaiting.chief_complaint,
+        purpose_of_visit: data?.purpose_of_visit || existingWaiting.purpose_of_visit,
+        sync_status: status(),
+      }
+      setVisits((prev) => prev.map((v) => (v.visit_id === existingWaiting.visit_id ? updated : v)))
+      if (!isOnline) log('pending', `Vitals updated offline for ${patient_id}`)
+      return updated
+    }
+
+    seq.current.visit += 1
+    const now = new Date().toISOString()
+    const visit = {
+      visit_id: `VIS-${String(seq.current.visit).padStart(4, '0')}`,
+      client_uuid: uuid(),
+      patient_id,
+      attending_staff_id: user?.id,
+      visit_date: todayISO(),
+      purpose_of_visit: data?.purpose_of_visit || 'General consultation',
+      vitals_json: nextVitals,
+      chief_complaint: (data?.chief_complaint || '').trim(),
+      diagnosis: '',
+      clinical_notes: '',
+      prescription_notes: '',
+      queue_status: 'waiting',
+      sync_status: status(),
+    }
+
+    setVisits((prev) => [visit, ...prev])
+    setPatients((prev) =>
+      prev.map((p) =>
+        p.patient_id === patient_id
+          ? {
+              ...p,
+              patient_type: 'returning',
+              updated_at: now,
+              sync_status: p.sync_status === 'pending' ? 'pending' : status(),
+            }
+          : p
+      )
+    )
+    if (!isOnline) log('pending', `Vitals visit ${visit.visit_id} queued for ${patient_id}`)
+    return visit
+  }
+
   const updateVisit = (visit_id, data, markDone = false) => {
-    // Nurse cannot save or update patient chart visits
     if (isNurse(user)) return null
 
     const target = visits.find((v) => v.visit_id === visit_id)
@@ -337,7 +400,6 @@ export function WorkspaceProvider({ children }) {
   }
 
   const addVisit = (patient_id, data) => {
-    // Nurse cannot create or save visits
     if (isNurse(user)) return null
 
     const existingWaiting = visits.find(
@@ -529,7 +591,7 @@ export function WorkspaceProvider({ children }) {
   const value = {
     user, signIn, signOut, can, canAccessDashboard, canAccessPatients, canAccessInventory, canAccessSync,
     patients, visits, batches, dispensing, adjustments, supplies, users: USERS,
-    registerPatient, addVisit, updateVisit, markVisitDone, markPatientQueueDone, receiveBatch, dispense, adjustStock,
+    registerPatient, recordVitals, addVisit, updateVisit, markVisitDone, markPatientQueueDone, receiveBatch, dispense, adjustStock,
     isOnline, simulateOffline, setSimulateOffline, syncing, pendingCount, lastSync, syncLog, runSync,
   }
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
