@@ -272,22 +272,35 @@ function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
           </span>
         </div>
 
-        <div className="mt-5 flex flex-wrap items-center gap-5">
-          <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-extrabold text-white shadow-sm">
-            {initials(`${patient.first_name} ${patient.last_name}`)}
-          </span>
+        {/* Patient identity row with Add vitals button directly beside patient name for Nurse only */}
+        <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
+          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
+            <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-extrabold text-white shadow-sm">
+              {initials(`${patient.first_name} ${patient.last_name}`)}
+            </span>
 
-          <div className="min-w-0 flex-1">
-            <div className="flex flex-wrap items-center gap-2.5">
-              <h2 className="text-3xl font-extrabold tracking-tight text-indigo-deep">
-                {patient.first_name} {patient.last_name}
-              </h2>
-              <span className="rounded-full bg-indigo-100/80 px-3 py-1 text-xs font-bold text-indigo-800">
-                {isReturning ? 'Returning · Prior History' : 'First-Time Patient'}
-              </span>
-              {patient.sync_status === 'pending' && <Pending />}
+            <div className="min-w-0">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 className="text-3xl font-extrabold tracking-tight text-indigo-deep">
+                  {patient.first_name} {patient.last_name}
+                </h2>
+                <span className="rounded-full bg-indigo-100/80 px-3 py-1 text-xs font-bold text-indigo-800">
+                  {isReturning ? 'Returning · Prior History' : 'First-Time Patient'}
+                </span>
+                {patient.sync_status === 'pending' && <Pending />}
+              </div>
+              <p className="mt-1 font-mono text-sm font-bold text-indigo-600">{patient.patient_id}</p>
             </div>
-            <p className="mt-1 font-mono text-sm font-bold text-indigo-600">{patient.patient_id}</p>
+
+            {nurseRole && (
+              <button
+                type="button"
+                onClick={onAddVitals}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
+              >
+                <Thermometer className="h-4 w-4" /> Add vitals
+              </button>
+            )}
           </div>
 
           {doctorRole && (
@@ -309,18 +322,6 @@ function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
                   <Plus className="h-4 w-4" /> New visit
                 </button>
               )}
-            </div>
-          )}
-
-          {nurseRole && (
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onAddVitals}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-5 py-3 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
-              >
-                <Thermometer className="h-4 w-4" /> {hasWaitingVisit ? 'Update vitals' : 'Add vitals'}
-              </button>
             </div>
           )}
         </div>
