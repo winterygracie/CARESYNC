@@ -6,7 +6,7 @@ import VisitDialog from '../components/VisitDialog.jsx'
 import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
 
 export default function Patients() {
-  const { patients, visits, can, markVisitDone, user } = useWorkspace()
+  const { patients, visits, can, markVisitDone, markPatientQueueDone, user } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState('')
   const [queueOnly, setQueueOnly] = useState(false)
@@ -61,10 +61,15 @@ export default function Patients() {
   }
 
   const handleCompletePatientQueue = (patientId) => {
+    if (!doctorRole) return
+    if (typeof markPatientQueueDone === 'function') {
+      markPatientQueueDone(patientId)
+      return
+    }
     const waitingVisits = visits.filter(
       (v) => v.patient_id === patientId && v.queue_status === 'waiting'
     )
-    waitingVisits.forEach((v) => markVisitDone(v.visit_id))
+    waitingVisits.forEach((v) => markVisitDone?.(v.visit_id))
   }
 
   return (
@@ -253,7 +258,6 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
           </p>
         </div>
 
-        {/* Replaces "Continue queued visit" with "Mark as Done" when queued, and removes patient from queue */}
         {doctorRole && (
           <div className="flex flex-wrap items-center gap-2">
             {hasWaitingVisit ? (
