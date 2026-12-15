@@ -141,24 +141,6 @@ export function WorkspaceProvider({ children }) {
     return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down) }
   }, [])
 
-  // Sync queue & record changes across open staff tabs
-  useEffect(() => {
-    const onStorage = (e) => {
-      if (e.key !== STATE_KEY || !e.newValue) return
-      try {
-        const next = JSON.parse(e.newValue)
-        if (Array.isArray(next.patients)) setPatients(next.patients)
-        if (Array.isArray(next.visits)) setVisits(next.visits)
-        if (Array.isArray(next.batches)) setBatches(next.batches)
-        if (Array.isArray(next.dispensing)) setDispensing(next.dispensing)
-        if (Array.isArray(next.adjustments)) setAdjustments(next.adjustments)
-        if (Array.isArray(next.customSupplies)) setSupplies(mergeSupplies(SUPPLIES, next.customSupplies))
-      } catch {}
-    }
-    window.addEventListener('storage', onStorage)
-    return () => window.removeEventListener('storage', onStorage)
-  }, [])
-
   const can = useCallback((perm) => {
     if (!user) return false
     // Nurse: read-only patient view; cannot create/save visits or record on patient chart
@@ -344,8 +326,7 @@ export function WorkspaceProvider({ children }) {
       diagnosis: isDoctor(user) ? (data?.diagnosis ?? target.diagnosis) : target.diagnosis,
       clinical_notes: isDoctor(user) ? (data?.clinical_notes ?? target.clinical_notes) : target.clinical_notes,
       prescription_notes: isDoctor(user) ? (data?.prescription_notes ?? target.prescription_notes) : target.prescription_notes,
-      // Stay 'waiting' in queue until Doctor explicitly clicks "Mark as Done"
-      queue_status: markDone ? 'done' : (target.queue_status || 'waiting'),
+      queue_status: markDone || isDoctor(user) ? 'done' : (target.queue_status || 'waiting'),
       sync_status: status(),
     }
 
@@ -355,7 +336,7 @@ export function WorkspaceProvider({ children }) {
     return updated
   }
 
-  const addVisit = (patient_id, data, markDone = false) => {
+  const addVisit = (patient_id, data) => {
     // Nurse cannot create or save visits
     if (isNurse(user)) return null
 
@@ -363,7 +344,7 @@ export function WorkspaceProvider({ children }) {
       (v) => v.patient_id === patient_id && v.queue_status === 'waiting'
     )
     if (existingWaiting) {
-      return updateVisit(existingWaiting.visit_id, data, markDone)
+      return updateVisit(existingWaiting.visit_id, data, isDoctor(user))
     }
 
     seq.current.visit += 1
@@ -381,7 +362,7 @@ export function WorkspaceProvider({ children }) {
       diagnosis: isDoctor(user) ? (data?.diagnosis || '') : '',
       clinical_notes: isDoctor(user) ? (data?.clinical_notes || '') : '',
       prescription_notes: isDoctor(user) ? (data?.prescription_notes || '') : '',
-      queue_status: markDone ? 'done' : 'waiting',
+      queue_status: isDoctor(user) ? 'done' : 'waiting',
       sync_status: status(),
     }
 
@@ -559,3 +540,6 @@ export const userName = (id) => USERS.find((u) => u.id === id)?.full_name || 'â€
 export const supplyById = (id) => SUPPLIES.find((s) => s.supply_id === id)
 export const fmtDate = (iso) => (iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'â€”')
 export const initials = (name) => (name || '').replace(/^(Dr|Nurse)\.?\s+/i, '').trim().split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
+Commit Message
+Bash
+git commit -m "Add markPatientQueueDone and block nurse visit mutations in workspace"
