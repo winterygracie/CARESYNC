@@ -308,7 +308,7 @@ export function WorkspaceProvider({ children }) {
 
   // Only a nurse can add and save vitals
   const recordVitals = (patient_id, data) => {
-    if (!isNurse(user)) return null
+    if (!isNurse(user) || isDoctor(user)) return null
 
     const nextVitals = {
       ...(data?.bp ? { bp: String(data.bp).trim() } : {}),
