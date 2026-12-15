@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowUpRight, CheckCircle2, ClipboardList, Clock, EyeOff, Pill, Plus, Search, Stethoscope, Thermometer, Users } from 'lucide-react'
+import { ArrowUpRight, CheckCircle2, ClipboardList, Clock, EyeOff, Pill, Plus, Search, Thermometer, Users } from 'lucide-react'
 import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
 import VisitDialog from '../components/VisitDialog.jsx'
 import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
@@ -13,7 +13,6 @@ export default function Patients() {
   const [selectedId, setSelectedId] = useState(null)
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
   const [visitFor, setVisitFor] = useState(null)
-  const [continuingVisit, setContinuingVisit] = useState(null)
 
   useEffect(() => { if (params.get('register')) setParams({}, { replace: true }) }, []) // eslint-disable-line
 
@@ -48,23 +47,6 @@ export default function Patients() {
 
   const selected = patients.find((p) => p.patient_id === selectedId)
   const doctorRole = isDoctor(user) && !isNurse(user)
-
-  const openNewVisit = (patient) => {
-    if (!doctorRole) return
-    setContinuingVisit(null)
-    setVisitFor(patient)
-  }
-
-  const openQueuedVisit = (patient, visit) => {
-    if (!doctorRole) return
-    setContinuingVisit(visit)
-    setVisitFor(patient)
-  }
-
-  const closeVisitDialog = () => {
-    setVisitFor(null)
-    setContinuingVisit(null)
-  }
 
   return (
     <div className="rise">
@@ -168,8 +150,7 @@ export default function Patients() {
         {selected ? (
           <PatientChart
             patient={selected}
-            onAddVisit={() => openNewVisit(selected)}
-            onRecordConsultation={(visit) => openQueuedVisit(selected, visit)}
+            onAddVisit={() => doctorRole && setVisitFor(selected)}
             onMarkDone={() => markPatientQueueDone(selected.patient_id)}
           />
         ) : (
@@ -193,7 +174,7 @@ export default function Patients() {
         onDone={(id) => { setRegisterOpen(false); setSelectedId(id); setQ('') }}
       />
       {doctorRole && (
-        <VisitDialog patient={visitFor} visit={continuingVisit} onClose={closeVisitDialog} />
+        <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />
       )}
     </div>
   )
@@ -218,7 +199,7 @@ function QueueBadge({ status }) {
   )
 }
 
-function PatientChart({ patient, onAddVisit, onRecordConsultation, onMarkDone }) {
+function PatientChart({ patient, onAddVisit, onMarkDone }) {
   const { visits, dispensing, supplies, batches, user } = useWorkspace()
   const history = visits
     .filter((v) => v.patient_id === patient.patient_id)
@@ -229,14 +210,7 @@ function PatientChart({ patient, onAddVisit, onRecordConsultation, onMarkDone })
   const age = Math.floor((Date.now() - new Date(patient.dob)) / 3.15576e10)
 
   const isReturning = history.length >= 1
-  const waitingVisit = history.find((v) => v.queue_status === 'waiting') || null
-
-  // Doctor can only click "Mark as Done" after consultation + diagnosis have been recorded on the waiting visit
-  const hasRecordedConsultation = Boolean(
-    waitingVisit &&
-      (waitingVisit.clinical_notes || '').trim() &&
-      (waitingVisit.diagnosis || '').trim()
-  )
+  const hasWaitingVisit = history.some((v) => v.queue_status === 'waiting')
 
   return (
     <section className="card rise overflow-hidden">
@@ -260,37 +234,16 @@ function PatientChart({ patient, onAddVisit, onRecordConsultation, onMarkDone })
           </p>
         </div>
 
-        {/* Doctor must record consultation, diagnosis & prescription notes first before "Mark as Done" unlocks */}
         {doctorRole && (
           <div className="flex flex-wrap items-center gap-2">
-            {waitingVisit ? (
-              <>
-                <button
-                  type="button"
-                  onClick={() => onRecordConsultation(waitingVisit)}
-                  className="btn-dark py-2"
-                >
-                  <Stethoscope className="h-4 w-4" />
-                  {hasRecordedConsultation ? 'Edit consultation' : 'Record consultation'}
-                </button>
-                <button
-                  type="button"
-                  disabled={!hasRecordedConsultation}
-                  onClick={onMarkDone}
-                  title={
-                    hasRecordedConsultation
-                      ? 'Mark visit as done and remove patient from queue'
-                      : 'Add consultation notes and diagnosis first before marking as done'
-                  }
-                  className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
-                    hasRecordedConsultation
-                      ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/20 hover:bg-emerald-700'
-                      : 'cursor-not-allowed bg-slate-100 text-slate-400'
-                  }`}
-                >
-                  <CheckCircle2 className="h-4 w-4" /> Mark as Done
-                </button>
-              </>
+            {hasWaitingVisit ? (
+              <button
+                type="button"
+                onClick={onMarkDone}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-700"
+              >
+                <CheckCircle2 className="h-4 w-4" /> Mark as Done
+              </button>
             ) : (
               <button type="button" onClick={onAddVisit} className="btn-dark py-2">
                 <Plus className="h-4 w-4" /> New visit
@@ -345,9 +298,7 @@ function PatientChart({ patient, onAddVisit, onRecordConsultation, onMarkDone })
                   {isWaiting && (
                     <div className="mt-3 rounded-lg border border-sky-200 bg-white px-3 py-2">
                       <span className="text-xs font-medium text-slate-600">
-                        {hasRecordedConsultation
-                          ? 'Consultation recorded — click "Mark as Done" above to remove from queue.'
-                          : 'Waiting in queue — record consultation, diagnosis, and prescription notes before marking as done.'}
+                        Patient is currently waiting in the clinical queue.
                       </span>
                     </div>
                   )}
