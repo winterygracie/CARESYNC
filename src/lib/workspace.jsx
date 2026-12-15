@@ -211,6 +211,32 @@ export function WorkspaceProvider({ children }) {
     return patient
   }
 
+  // Only BHW can edit patient details for prior/existing patients
+  const updatePatient = (patient_id, data) => {
+    if (!isBhw(user) || isNurse(user) || isDoctor(user)) return null
+    const target = patients.find((p) => p.patient_id === patient_id)
+    if (!target) return null
+    const hasHistory = visits.some((v) => v.patient_id === patient_id)
+    const isPriorPatient = hasHistory || target.patient_type === 'returning'
+    if (!isPriorPatient) return null
+
+    const now = new Date().toISOString()
+    const updated = {
+      ...target,
+      first_name: data?.first_name?.trim() || target.first_name,
+      last_name: data?.last_name?.trim() || target.last_name,
+      dob: data?.dob ?? target.dob,
+      gender: data?.gender ?? target.gender,
+      contact_number: data?.contact_number !== undefined ? String(data.contact_number).trim() : target.contact_number,
+      address: data?.address !== undefined ? (String(data.address).trim() || DEFAULT_ADDRESS) : target.address,
+      updated_at: now,
+      sync_status: status(),
+    }
+    setPatients((prev) => prev.map((p) => (p.patient_id === patient_id ? updated : p)))
+    if (!isOnline) log('pending', `Updated details offline for ${patient_id}`)
+    return updated
+  }
+
   const dispense = useCallback(({
     supply_id,
     batch_id = null,
@@ -592,7 +618,7 @@ export function WorkspaceProvider({ children }) {
   const value = {
     user, signIn, signOut, can, canAccessDashboard, canAccessPatients, canAccessInventory, canAccessSync,
     patients, visits, batches, dispensing, adjustments, supplies, users: USERS,
-    registerPatient, recordVitals, addVisit, updateVisit, markVisitDone, markPatientQueueDone, receiveBatch, dispense, adjustStock,
+    registerPatient, updatePatient, recordVitals, addVisit, updateVisit, markVisitDone, markPatientQueueDone, receiveBatch, dispense, adjustStock,
     isOnline, simulateOffline, setSimulateOffline, syncing, pendingCount, lastSync, syncLog, runSync,
   }
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
