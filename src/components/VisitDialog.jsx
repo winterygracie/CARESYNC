@@ -84,7 +84,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
 
   if (!patient) return null
 
-  // Nurse can ONLY save vitals onto an existing queued visit—never create a new visit
+  // Nurse can ONLY add vitals onto an existing queued visit—never create a new visit
   if (nurseRole && !visit?.visit_id) return null
 
   const selectedBatch = eligibleBatches.find((b) => b.batch_id === f.batch_id) || null
@@ -99,7 +99,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
     e.preventDefault()
     setErrorMsg('')
 
-    // NURSE: strictly save vitals only onto the existing visit
+    // NURSE: strictly save vitals only onto the queued visit
     if (nurseRole) {
       if (!visit?.visit_id) return
       const vitalsPayload = {}
@@ -163,14 +163,14 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
   }
 
   return (
-    <Modal open onClose={onClose} width="max-w-xl" label={doctorRole ? 'Document visit' : 'Record vitals'}>
+    <Modal open onClose={onClose} width="max-w-xl" label={doctorRole ? 'Document visit' : 'Add vitals'}>
       <form onSubmit={save}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
           {user?.role}
         </p>
         <h2 className="mt-1 text-xl font-extrabold">
           {nurseRole
-            ? `Record vitals · ${patient.first_name} ${patient.last_name}`
+            ? `Add vitals · ${patient.first_name} ${patient.last_name}`
             : visit?.visit_id
               ? `Document queued visit · ${patient.first_name} ${patient.last_name}`
               : `New visit · ${patient.first_name} ${patient.last_name}`}
@@ -178,7 +178,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
         <p className="text-sm text-slate-500">
           {doctorRole
             ? `Completes ${patient.patient_id}’s clinical record and updates queue status.`
-            : `Vitals entry only for ${patient.patient_id}’s queued visit (${visit?.purpose_of_visit || 'Visit'}).`}
+            : `Records triage vitals on ${patient.patient_id}’s queued visit for the Doctor.`}
         </p>
 
         {errorMsg && (
@@ -188,25 +188,25 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
         )}
 
         {doctorRole && hasExistingVitals && (
-          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
-            <span className="font-bold text-slate-500">Nurse Triage Vitals:</span>
+          <div className="mt-4 flex flex-wrap items-center gap-2 rounded-xl border border-indigo-200 bg-indigo-50/70 px-3 py-2 text-xs text-slate-700">
+            <span className="font-bold text-indigo-700">Nurse Triage Vitals:</span>
             {existingVitals.bp && (
-              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200">
+              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-indigo-100">
                 <b>BP</b> {existingVitals.bp}
               </span>
             )}
             {existingVitals.temp && (
-              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200">
+              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-indigo-100">
                 <b>Temp</b> {existingVitals.temp}°C
               </span>
             )}
             {existingVitals.weight && (
-              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200">
+              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-indigo-100">
                 <b>Wt</b> {existingVitals.weight} kg
               </span>
             )}
             {existingVitals.pulse && (
-              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-slate-200">
+              <span className="rounded bg-white px-2 py-0.5 ring-1 ring-indigo-100">
                 <b>Pulse</b> {existingVitals.pulse} bpm
               </span>
             )}
@@ -214,7 +214,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
         )}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          {/* NURSE ONLY: Vitals inputs only (cannot edit visit details) */}
+          {/* NURSE ONLY: Vitals inputs only */}
           {nurseRole && (
             <>
               <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
@@ -266,7 +266,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
             </>
           )}
 
-          {/* DOCTOR ONLY: Visit details, clinical notes, diagnosis, prescription, dispensing */}
+          {/* DOCTOR ONLY */}
           {doctorRole && (
             <>
               <div className="sm:col-span-2">
@@ -405,7 +405,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
 
         {nurseRole && (
           <p className="mt-3 text-[11px] text-slate-400">
-            Nurses record vitals only; new visits, diagnosis, and prescriptions are handled by the Doctor.
+            Vitals will be attached to this queued visit for the Doctor to review.
           </p>
         )}
 
