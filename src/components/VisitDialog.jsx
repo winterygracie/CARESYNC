@@ -84,6 +84,9 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
 
   if (!patient) return null
 
+  // Nurse can ONLY save vitals onto an existing queued visit—never create a new visit
+  if (nurseRole && !visit?.visit_id) return null
+
   const selectedBatch = eligibleBatches.find((b) => b.batch_id === f.batch_id) || null
   const existingVitals = visit?.vitals_json || {}
   const hasExistingVitals = Boolean(
@@ -96,8 +99,25 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
     e.preventDefault()
     setErrorMsg('')
 
+    // NURSE: strictly save vitals only onto the existing visit
+    if (nurseRole) {
+      if (!visit?.visit_id) return
+      const vitalsPayload = {}
+      if (f.bp) vitalsPayload.bp = f.bp
+      if (f.temp !== '') vitalsPayload.temp = Number(f.temp)
+      if (f.weight !== '') vitalsPayload.weight = Number(f.weight)
+      if (f.pulse !== '') vitalsPayload.pulse = Number(f.pulse)
+
+      updateVisit(visit.visit_id, { vitals_json: vitalsPayload }, false)
+      onClose()
+      return
+    }
+
+    // DOCTOR: clinical notes, diagnosis, prescription, dispensing, and visit completion
+    if (!doctorRole) return
+
     const qty = Number(f.quantity_dispensed)
-    if (doctorRole && f.supply_id && qty > 0) {
+    if (f.supply_id && qty > 0) {
       if (!selectedBatch) {
         setErrorMsg('Please select an available medicine batch.')
         return
@@ -110,14 +130,8 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
       }
     }
 
-    const vitalsPayload = {}
-    if (f.bp) vitalsPayload.bp = f.bp
-    if (f.temp !== '') vitalsPayload.temp = Number(f.temp)
-    if (f.weight !== '') vitalsPayload.weight = Number(f.weight)
-    if (f.pulse !== '') vitalsPayload.pulse = Number(f.pulse)
-
     const formattedMeds =
-      doctorRole && f.supply_id && qty > 0
+      f.supply_id && qty > 0
         ? [
             {
               supply_id: f.supply_id,
@@ -132,15 +146,15 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
     const payload = {
       purpose_of_visit: f.purpose_of_visit,
       chief_complaint: f.chief_complaint,
-      vitals_json: nurseRole ? vitalsPayload : existingVitals,
-      clinical_notes: doctorRole ? f.clinical_notes : (visit?.clinical_notes || ''),
-      diagnosis: doctorRole ? f.diagnosis : (visit?.diagnosis || ''),
-      prescription_notes: doctorRole ? f.prescription_notes : (visit?.prescription_notes || ''),
+      vitals_json: existingVitals,
+      clinical_notes: f.clinical_notes,
+      diagnosis: f.diagnosis,
+      prescription_notes: f.prescription_notes,
       dispensed_medicines: formattedMeds,
     }
 
     if (visit?.visit_id) {
-      updateVisit(visit.visit_id, payload, doctorRole)
+      updateVisit(visit.visit_id, payload, true)
     } else {
       addVisit(patient.patient_id, payload)
     }
@@ -155,12 +169,16 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
           {user?.role}
         </p>
         <h2 className="mt-1 text-xl font-extrabold">
-          {visit?.visit_id ? 'Document queued visit' : 'New visit'} · {patient.first_name} {patient.last_name}
+          {nurseRole
+            ? `Record vitals · ${patient.first_name} ${patient.last_name}`
+            : visit?.visit_id
+              ? `Document queued visit · ${patient.first_name} ${patient.last_name}`
+              : `New visit · ${patient.first_name} ${patient.last_name}`}
         </h2>
         <p className="text-sm text-slate-500">
           {doctorRole
             ? `Completes ${patient.patient_id}’s clinical record and updates queue status.`
-            : `Records triage vitals on ${patient.patient_id}’s visit.`}
+            : `Vitals entry only for ${patient.patient_id}’s queued visit (${visit?.purpose_of_visit || 'Visit'}).`}
         </p>
 
         {errorMsg && (
@@ -196,32 +214,14 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
         )}
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <label className="label">Purpose of visit *</label>
-            <select
-              className="input"
-              value={f.purpose_of_visit}
-              onChange={set('purpose_of_visit')}
-            >
-              {VISIT_PURPOSES.map((p) => (
-                <option key={p} value={p}>
-                  {p}
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="label">Chief complaint</label>
-            <input
-              className="input"
-              value={f.chief_complaint}
-              onChange={set('chief_complaint')}
-            />
-          </div>
-
+          {/* NURSE ONLY: Vitals inputs only (cannot edit visit details) */}
           {nurseRole && (
             <>
+              <div className="sm:col-span-2 rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs text-slate-600">
+                <b>Queued Visit:</b> {visit?.purpose_of_visit || '—'}
+                {visit?.chief_complaint ? ` · Complaint: ${visit.chief_complaint}` : ''}
+              </div>
+
               <div>
                 <label className="label">Blood pressure</label>
                 <input
@@ -266,8 +266,33 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
             </>
           )}
 
+          {/* DOCTOR ONLY: Visit details, clinical notes, diagnosis, prescription, dispensing */}
           {doctorRole && (
             <>
+              <div className="sm:col-span-2">
+                <label className="label">Purpose of visit *</label>
+                <select
+                  className="input"
+                  value={f.purpose_of_visit}
+                  onChange={set('purpose_of_visit')}
+                >
+                  {VISIT_PURPOSES.map((p) => (
+                    <option key={p} value={p}>
+                      {p}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="label">Chief complaint</label>
+                <input
+                  className="input"
+                  value={f.chief_complaint}
+                  onChange={set('chief_complaint')}
+                />
+              </div>
+
               <div className="sm:col-span-2">
                 <label className="label">Clinical notes</label>
                 <textarea
@@ -378,9 +403,9 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
           )}
         </div>
 
-        {!doctorRole && (
+        {nurseRole && (
           <p className="mt-3 text-[11px] text-slate-400">
-            Clinical notes, diagnosis, and prescriptions are recorded by the attending doctor.
+            Nurses record vitals only; new visits, diagnosis, and prescriptions are handled by the Doctor.
           </p>
         )}
 
