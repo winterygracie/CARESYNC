@@ -1,590 +1,737 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import {
-  Ban,
-  CircleCheck,
+  AlertTriangle,
+  ArrowDownUp,
+  CheckCircle2,
+  ClipboardCheck,
   Clock,
-  History,
+  Layers,
   Package,
   PackagePlus,
   Pill,
-  Scale,
+  Plus,
   Search,
-  TriangleAlert,
+  ShieldAlert,
+  SlidersHorizontal,
 } from 'lucide-react'
 import Modal from '../components/Modal.jsx'
 import {
   fmtDate,
+  isBhw,
+  isClerk,
+  isDoctor,
   isExpired,
+  isNurse,
   planFefo,
-  supplyById,
   todayISO,
   userName,
   useWorkspace,
 } from '../lib/workspace.jsx'
 
-const LOW_STOCK_THRESHOLD = 10
+const EXPIRY_SOON_DAYS = 60
 
-const THERAPEUTIC_TYPES = [
-  'Antimicrobials (Antibiotics & Antivirals)',
-  'Cardiovascular & Antihypertensive Medicines',
-  'Respiratory & Anti-Allergy Medicines',
-  'Analgesics, Antipyretics, Anti-Inflammatory & Gout Medicines',
-  'Gastrointestinal & Antispasmodic Medicines',
-  'Endocrine, Metabolic, Vitamins, Supplements & Herbal Medicines',
-  'Dermatological, Ophthalmic, Vestibular, Hemostatic, Immunosuppressant & Local Anesthetic Medicines',
-]
-
-const DOSAGE_FORM_TYPES = [
-  'Tablets (Standard, Film-Coated, Chewable, Modified Release)',
-  'Capsules',
-  'Syrups',
-  'Oral Suspensions & Oral Solutions',
-  'Oral Drops',
-  'Oral Powders, Effervescents & Oral Rehydration Salts (ORS)',
-  'Inhalers (Metered Dose Inhalers, Dry Powder Inhalers) & Respiratory Solutions',
-  'Topical & Ophthalmic Creams and Ointments',
-  'Injectables (Solutions & Powders for Injection)',
-]
+const addDaysISO = (baseISO, days) => {
+  const dt = new Date(`${baseISO}T00:00:00`)
+  dt.setDate(dt.getDate() + days)
+  return dt.toISOString().slice(0, 10)
+}
 
 export default function Inventory() {
-  const { batches, supplies, adjustments, dispensing, patients, can } = useWorkspace()
-  const [q, setQ] = useState('')
-  const [dialog, setDialog] = useState(null) // { type, supply_id?, batch? }
-  const [showAllDispensing, setShowAllDispensing] = useState(false)
+  const {
+    user,
+    supplies,
+    batches,
+    dispensing,
+    adjustments,
+    patients,
+    receiveBatch,
+    dispense,
+    adjustStock,
+  } = useWorkspace()
+
   const today = todayISO()
+  const soonCutoff = addDaysISO(today, EXPIRY_SOON_DAYS)
 
-  const rows = useMemo(() => {
-    const t = q.trim().toLowerCase()
-    return batches
-      .filter((b) => b.quantity_on_hand > 0 || isExpired(b, today))
-      .map((b) => ({
-        ...b,
-        supply: supplyById(b.supply_id),
-        expired: isExpired(b, today),
-      }))
-      .filter(
-        (b) =>
-          !t ||
-          b.supply?.item_name?.toLowerCase().includes(t) ||
-          b.batch_number?.toLowerCase().includes(t) ||
-          b.supply_id?.toLowerCase().includes(t)
-      )
-      .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date))
-  }, [batches, supplies, q, today])
+  const [tab, setTab] = useState('stock') // 'stock' | 'batches' | 'dispensing' | 'adjustments'
+  const [q, setQ] = useState('')
+  const [stockFilter, setStockFilter] = useState('all') // 'all' | 'low' | 'expiring' | 'pending'
+  const [sortBy, setSortBy] = useState('name') // 'name' | 'stock_asc' | 'stock_desc' | 'expiry'
 
-  const expired = rows.filter((r) => r.expired)
+  const [receiveOpen, setReceiveOpen] = useState(false)
+  const [dispenseForSupply, setDispenseForSupply] = useState(null)
+  const [adjustForBatch, setAdjustForBatch] = useState(null)
 
-  const totalByItem = (id) =>
-    batches
-      .filter((b) => b.supply_id === id && !isExpired(b, today))
-      .reduce((s, b) => s + b.quantity_on_hand, 0)
+  const clerkRole = isClerk(user)
+  const doctorRole = isDoctor(user) && !isNurse(user) && !isBhw(user)
+  const canReceive = clerkRole
+  const canAdjust = clerkRole
+  const canDispense = doctorRole || (!clerkRole && !isNurse(user) && !isBhw(user))
 
-  const isLowStock = (id) => totalByItem(id) <= LOW_STOCK_THRESHOLD
-  const lowItems = supplies.filter((s) => isLowStock(s.supply_id))
+  // Compute stock totals, nearest expiry, and pending sync per supply
+  const supplySummaries = useMemo(() => {
+    return supplies.map((s) => {
+      const sBatches = batches.filter((b) => b.supply_id === s.supply_id)
+      const usableBatches = sBatches.filter((b) => b.quantity_on_hand > 0 && !isExpired(b, today))
+      const expiredBatches = sBatches.filter((b) => b.quantity_on_hand > 0 && isExpired(b, today))
+      const expiringSoonBatches = usableBatches.filter((b) => b.expiration_date <= soonCutoff)
 
-  const units = batches
-    .filter((b) => !isExpired(b, today))
-    .reduce((s, b) => s + b.quantity_on_hand, 0)
+      const usableQty = usableBatches.reduce((sum, b) => sum + Number(b.quantity_on_hand || 0), 0)
+      const expiredQty = expiredBatches.reduce((sum, b) => sum + Number(b.quantity_on_hand || 0), 0)
+      const nextExpiry =
+        usableBatches
+          .slice()
+          .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date))[0]?.expiration_date || ''
 
-  // FEFO "next to dispense" batch per supply
-  const nextBatch = useMemo(() => {
-    const m = new Map()
-    for (const r of rows) {
-      if (!r.expired && r.quantity_on_hand > 0 && !m.has(r.supply_id)) {
-        m.set(r.supply_id, r.batch_id)
+      const reorderLevel = Number(s.reorder_level ?? 10)
+      const isLowStock = usableQty <= reorderLevel
+      const hasPending =
+        sBatches.some((b) => b.sync_status === 'pending') ||
+        dispensing.some((d) => d.supply_id === s.supply_id && d.sync_status === 'pending')
+
+      return {
+        supply: s,
+        usableQty,
+        expiredQty,
+        nextExpiry,
+        reorderLevel,
+        isLowStock,
+        expiringSoonCount: expiringSoonBatches.length,
+        hasPending,
       }
-    }
-    return m
-  }, [rows])
+    })
+  }, [supplies, batches, dispensing, today, soonCutoff])
 
-  const stats = [
-    {
-      n: rows.filter((r) => !r.expired).length,
-      label: 'Active batches',
-      icon: Package,
-      tone: 'bg-fuchsia-100',
-      ic: 'text-emerald-600',
-    },
-    {
-      n: lowItems.length,
-      label: 'Items at reorder level (≤ 10)',
-      icon: TriangleAlert,
-      tone: 'bg-sky-100',
-      ic: 'text-amber-600',
-    },
-    {
-      n: expired.length,
-      label: 'Expired batches (blocked)',
-      icon: Clock,
-      tone: 'bg-rose-100',
-      ic: 'text-rose-600',
-    },
-    {
-      n: units,
-      label: 'Usable units in stock',
-      icon: CircleCheck,
-      tone: 'bg-indigo-100',
-      ic: 'text-indigo-600',
-    },
-  ]
+  const filteredSupplies = useMemo(() => {
+    const term = q.trim().toLowerCase()
+    const list = supplySummaries.filter((row) => {
+      if (stockFilter === 'low' && !row.isLowStock) return false
+      if (stockFilter === 'expiring' && row.expiringSoonCount === 0) return false
+      if (stockFilter === 'pending' && !row.hasPending) return false
+
+      if (!term) return true
+      return (
+        (row.supply.item_name || '').toLowerCase().includes(term) ||
+        (row.supply.category || '').toLowerCase().includes(term) ||
+        (row.supply.dosage_form || '').toLowerCase().includes(term) ||
+        (row.supply.supply_id || '').toLowerCase().includes(term)
+      )
+    })
+
+    return list.sort((a, b) => {
+      if (sortBy === 'stock_asc') return a.usableQty - b.usableQty
+      if (sortBy === 'stock_desc') return b.usableQty - a.usableQty
+      if (sortBy === 'expiry') {
+        if (!a.nextExpiry && !b.nextExpiry) return 0
+        if (!a.nextExpiry) return 1
+        if (!b.nextExpiry) return -1
+        return a.nextExpiry.localeCompare(b.nextExpiry)
+      }
+      return (a.supply.item_name || '').localeCompare(b.supply.item_name || '')
+    })
+  }, [supplySummaries, q, stockFilter, sortBy])
+
+  const kpis = useMemo(() => {
+    const lowStockCount = supplySummaries.filter((r) => r.isLowStock).length
+    const expiringCount = supplySummaries.filter((r) => r.expiringSoonCount > 0).length
+    const totalUsableUnits = supplySummaries.reduce((sum, r) => sum + r.usableQty, 0)
+    const pendingItems = supplySummaries.filter((r) => r.hasPending).length
+    return { lowStockCount, expiringCount, totalUsableUnits, pendingItems }
+  }, [supplySummaries])
+
+  const patientNameById = useMemo(() => {
+    const map = new Map()
+    for (const p of patients) {
+      map.set(p.patient_id, `${p.first_name} ${p.last_name}`.trim())
+    }
+    return map
+  }, [patients])
 
   return (
-    <div className="rise">
-      <h1 className="text-4xl font-extrabold tracking-tight">Inventory</h1>
-      <p className="mt-1 text-slate-500">
-        Manage batches, expiration dates, and stock movement using FEFO.
-      </p>
-
-      <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        {stats.map((s) => (
-          <div key={s.label} className={`rounded-2xl p-5 ${s.tone}`}>
-            <span
-              className={`grid h-9 w-9 place-items-center rounded-lg bg-white/80 ${s.ic}`}
-            >
-              <s.icon className="h-4.5 w-4.5" />
-            </span>
-            <p className="mt-4 text-3xl font-extrabold">{s.n}</p>
-            <p className="text-sm font-bold text-slate-700">{s.label}</p>
-          </div>
-        ))}
-      </div>
-
-      <div className="mt-6 flex flex-wrap items-center gap-3">
-        <label className="relative flex-1 sm:max-w-md">
-          <Search className="absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-          <input
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            className="input rounded-xl py-2.5 pl-10"
-            placeholder="Search medicine or batch…"
-          />
-        </label>
-
-        {can('inventory.receive') && (
-          <button
-            type="button"
-            onClick={() => setDialog({ type: 'receive' })}
-            className="ml-auto inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-900/20 hover:brightness-110"
-          >
-            <PackagePlus className="h-4 w-4" /> Receive supplies
-          </button>
-        )}
-
-        {!can('inventory.receive') && !can('inventory.dispense') && (
-          <span className="ml-auto rounded-full bg-slate-100 px-3 py-1.5 text-xs font-bold text-slate-500">
-            Read-only for your role
-          </span>
-        )}
-      </div>
-
-      <section className="card mt-6 overflow-hidden">
-        <div className="flex items-end justify-between px-6 pt-5">
-          <div>
-            <h2 className="text-lg font-extrabold">Medicine &amp; supply stock</h2>
-            <p className="text-xs text-slate-500">
-              FEFO: batches with the earliest expiry appear first · Low stock threshold:{' '}
-              {LOW_STOCK_THRESHOLD} units
-            </p>
-          </div>
-          <p className="tracked text-[10px] font-bold uppercase text-slate-400">
-            Sorted by expiry
+    <div className="rise space-y-6">
+      {/* Header */}
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <p className="tracked text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
+            FEFO Batch Control · Pharmacy &amp; Supplies
+          </p>
+          <h1 className="mt-1 text-4xl font-extrabold tracking-tight text-indigo-deep">
+            Inventory &amp; Dispensing
+          </h1>
+          <p className="mt-1 text-slate-500">
+            Track First-Expired, First-Out (FEFO) medicine batches, receive stock, and audit dispensing.
           </p>
         </div>
 
-        <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[820px] text-sm">
-            <thead>
-              <tr className="tracked bg-slate-50 text-left text-[10px] font-bold uppercase text-slate-400">
-                <th className="px-6 py-3">Medicine / supply</th>
-                <th className="px-3">Batch</th>
-                <th className="px-3">Expiration</th>
-                <th className="px-3">Quantity</th>
-                <th className="px-3">Status</th>
-                <th className="px-6 text-right">Action</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-slate-100">
-              {rows.map((r) => {
-                const low = !r.expired && isLowStock(r.supply_id)
-                const isNext = nextBatch.get(r.supply_id) === r.batch_id
-                return (
-                  <tr
-                    key={r.batch_id}
-                    className={r.expired ? 'bg-rose-50/60' : ''}
-                  >
-                    <td className="px-6 py-3.5">
-                      <p className={`font-bold ${r.expired ? 'text-rose-700' : ''}`}>
-                        {r.supply?.item_name}
-                      </p>
-                      <p className="text-[11px] text-slate-400">
-                        {r.supply_id} · {r.medicine_type || r.supply?.category}
-                        {(r.dosage_form || r.supply?.dosage_form) &&
-                          ` · ${r.dosage_form || r.supply?.dosage_form}`}
-                      </p>
+        <div className="flex flex-wrap items-center gap-2">
+          {canReceive && (
+            <button
+              type="button"
+              onClick={() => setReceiveOpen(true)}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
+            >
+              <PackagePlus className="h-4 w-4" /> Receive batch
+            </button>
+          )}
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Usable Stock Units</p>
+          <p className="mt-2 text-3xl font-extrabold text-indigo-deep">
+            {kpis.totalUsableUnits.toLocaleString()}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Across {supplies.length} tracked supply items</p>
+        </div>
+
+        <div className="rounded-2xl border border-rose-100 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Low / Reorder Stock</p>
+          <p className="mt-2 text-3xl font-extrabold text-rose-600">{kpis.lowStockCount}</p>
+          <p className="mt-1 text-xs text-slate-500">At or below reorder threshold</p>
+        </div>
+
+        <div className="rounded-2xl border border-amber-100 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            Expiring Within {EXPIRY_SOON_DAYS}d
+          </p>
+          <p className="mt-2 text-3xl font-extrabold text-amber-700">{kpis.expiringCount}</p>
+          <p className="mt-1 text-xs text-slate-500">Prioritize in FEFO allocation</p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Dispensing Logs</p>
+          <p className="mt-2 text-3xl font-extrabold text-indigo-deep">{dispensing.length}</p>
+          <p className="mt-1 text-xs text-slate-500">{kpis.pendingItems} item(s) with pending sync</p>
+        </div>
+      </div>
+
+      {/* Navigation Tabs + Search & Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-xs">
+        <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 text-xs font-bold">
+          {[
+            { id: 'stock', label: 'Stock Summary', icon: Pill },
+            { id: 'batches', label: `FEFO Batches (${batches.length})`, icon: Layers },
+            { id: 'dispensing', label: `Dispensing Log (${dispensing.length})`, icon: ClipboardCheck },
+            { id: 'adjustments', label: `Stock Adjustments (${adjustments.length})`, icon: SlidersHorizontal },
+          ].map((t) => {
+            const Icon = t.icon
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                  tab === t.id ? 'bg-indigo-deep text-white shadow-xs' : 'text-slate-600 hover:text-ink'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            )
+          })}
+        </div>
+
+        {tab === 'stock' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search medicine or form..."
+                className="rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-1.5 text-xs font-medium text-ink outline-none focus:border-indigo-400"
+              />
+            </label>
+
+            <select
+              aria-label="Filter stock status"
+              value={stockFilter}
+              onChange={(e) => setStockFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 outline-none"
+            >
+              <option value="all">All items</option>
+              <option value="low">Low stock only</option>
+              <option value="expiring">Expiring soon</option>
+              <option value="pending">Pending sync</option>
+            </select>
+
+            <label className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700">
+              <ArrowDownUp className="h-3.5 w-3.5 text-slate-400" />
+              <select
+                aria-label="Sort stock"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="bg-transparent outline-none"
+              >
+                <option value="name">Name (A–Z)</option>
+                <option value="stock_asc">Usable stock (low → high)</option>
+                <option value="stock_desc">Usable stock (high → low)</option>
+                <option value="expiry">Nearest expiry (FEFO)</option>
+              </select>
+            </label>
+          </div>
+        )}
+      </div>
+
+      {/* TAB 1: STOCK SUMMARY */}
+      {tab === 'stock' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Medicine / Supply</th>
+                  <th className="px-4 py-3.5">Form / Category</th>
+                  <th className="px-4 py-3.5">Usable Stock</th>
+                  <th className="px-4 py-3.5">Nearest Expiry</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-5 py-3.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredSupplies.map(({ supply: s, usableQty, expiredQty, nextExpiry, reorderLevel, isLowStock, expiringSoonCount, hasPending }) => (
+                  <tr key={s.supply_id} className="transition hover:bg-indigo-50/40">
+                    <td className="px-5 py-3.5">
+                      <p className="font-bold text-indigo-deep">{s.item_name}</p>
+                      <p className="font-mono text-[11px] text-slate-400">{s.supply_id}</p>
                     </td>
-                    <td className="px-3 font-mono text-xs">
-                      {r.batch_number}
-                      {isNext && (
-                        <span className="ml-2 rounded bg-indigo-100 px-1.5 py-0.5 font-sans text-[9px] font-bold text-indigo-700">
-                          FEFO NEXT
-                        </span>
-                      )}
+                    <td className="px-4 py-3.5 text-xs text-slate-600">
+                      <p className="font-semibold text-slate-700">{s.dosage_form || '—'}</p>
+                      <p className="text-slate-400">{s.category || 'General'}</p>
                     </td>
-                    <td
-                      className={`px-3 ${
-                        r.expired ? 'font-bold text-rose-700' : ''
-                      }`}
-                    >
-                      {fmtDate(r.expiration_date)}
-                    </td>
-                    <td className="px-3">
-                      <b>{r.quantity_on_hand}</b>{' '}
-                      <span className="text-[11px] text-slate-400">
-                        {r.supply?.unit}s
+                    <td className="px-4 py-3.5">
+                      <span className="text-base font-extrabold text-ink">
+                        {usableQty} <span className="text-xs font-semibold text-slate-500">{s.unit || 'units'}</span>
                       </span>
+                      <p className="text-[11px] text-slate-400">
+                        Reorder ≤ {reorderLevel}
+                        {expiredQty > 0 ? ` · ${expiredQty} expired` : ''}
+                      </p>
                     </td>
-                    <td className="px-3">
-                      {r.expired ? (
-                        <span className="inline-flex items-center gap-1 rounded-md bg-rose-600 px-2 py-1 text-[10px] font-extrabold text-white">
-                          <Ban className="h-3 w-3" /> EXPIRED
-                        </span>
+                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-700">
+                      {nextExpiry ? fmtDate(nextExpiry) : 'No active batch'}
+                    </td>
+                    <td className="px-4 py-3.5">
+                      <div className="flex flex-wrap gap-1.5">
+                        {isLowStock && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                            <AlertTriangle className="h-3 w-3" /> Low stock
+                          </span>
+                        )}
+                        {expiringSoonCount > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                            <Clock className="h-3 w-3" /> Expiring soon
+                          </span>
+                        )}
+                        {!isLowStock && expiringSoonCount === 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                            <CheckCircle2 className="h-3 w-3" /> Healthy
+                          </span>
+                        )}
+                        {hasPending && (
+                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700 ring-1 ring-amber-200">
+                            Pending sync
+                          </span>
+                        )}
+                      </div>
+                    </td>
+                    <td className="px-5 py-3.5 text-right">
+                      {canDispense ? (
+                        <button
+                          type="button"
+                          disabled={usableQty <= 0}
+                          onClick={() => setDispenseForSupply(s)}
+                          className="inline-flex items-center gap-1 rounded-xl bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                        >
+                          <Plus className="h-3.5 w-3.5" /> Dispense (FEFO)
+                        </button>
                       ) : (
-                        <span
-                          className={`rounded-md px-2 py-1 text-[10px] font-bold ${
-                            low
-                              ? 'bg-amber-50 text-amber-700'
-                              : 'bg-emerald-50 text-emerald-700'
-                          }`}
-                        >
-                          {low ? 'Low stock' : 'In stock'}
-                        </span>
-                      )}
-                    </td>
-                    <td className="space-x-2 whitespace-nowrap px-6 text-right">
-                      {can('inventory.dispense') && (
-                        <button
-                          type="button"
-                          disabled={r.expired}
-                          title={
-                            r.expired
-                              ? 'Expired batches cannot be dispensed'
-                              : 'Dispense using FEFO'
-                          }
-                          onClick={() =>
-                            setDialog({ type: 'dispense', supply_id: r.supply_id })
-                          }
-                          className="btn-ghost py-1.5 text-xs disabled:cursor-not-allowed disabled:border-rose-200 disabled:bg-rose-50 disabled:text-rose-400"
-                        >
-                          {r.expired ? 'Blocked' : 'Dispense'}
-                        </button>
-                      )}
-                      {can('inventory.adjust') && (
-                        <button
-                          type="button"
-                          onClick={() => setDialog({ type: 'adjust', batch: r })}
-                          className="btn-ghost py-1.5 text-xs"
-                        >
-                          <Scale className="h-3.5 w-3.5" /> Adjust
-                        </button>
+                        <span className="text-xs font-medium text-slate-400">View only</span>
                       )}
                     </td>
                   </tr>
-                )
-              })}
-            </tbody>
-          </table>
-        </div>
+                ))}
 
-        <div className="m-6 flex gap-3 rounded-xl bg-rose-100/70 p-4 text-sm">
-          <TriangleAlert className="h-5 w-5 shrink-0 text-rose-600" />
-          <div>
-            <p className="font-bold text-indigo-deep">FEFO rule applied</p>
-            <p className="text-xs text-slate-600">
-              Dispensing always draws from the earliest-expiring valid batch and
-              splits into the next batch when one runs short. Batches expiring
-              on or before today are blocked.
-            </p>
+                {filteredSupplies.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-sm text-slate-500">
+                      No supply items match your current filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
           </div>
-        </div>
-      </section>
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-2">
-        <section className="card p-6">
-          <div className="flex items-center justify-between gap-2">
-            <h3 className="flex items-center gap-2 text-base font-extrabold">
-              <Pill className="h-4 w-4 text-indigo-500" /> Recent dispensing
-            </h3>
-            {dispensing.length > 6 && (
-              <button
-                type="button"
-                onClick={() => setShowAllDispensing((v) => !v)}
-                className="text-xs font-bold text-indigo-600 hover:underline"
-              >
-                {showAllDispensing ? 'Show top 6' : `View all (${dispensing.length})`}
-              </button>
-            )}
-          </div>
-
-          <ul className="mt-3 divide-y divide-slate-100">
-            {(showAllDispensing ? dispensing : dispensing.slice(0, 6)).map((d) => {
-              const batchObj = batches.find((b) => b.batch_id === d.batch_id)
-              const patientObj = patients.find((p) => p.patient_id === d.patient_id)
-              const supplyName = supplyById(d.supply_id)?.item_name || d.supply_id
-              const patientName =
-                patientObj?.full_name ||
-                `${patientObj?.first_name || ''} ${patientObj?.last_name || ''}`.trim() ||
-                d.patient_id
-              const patientLabel = patientObj
-                ? `${patientName} (${d.patient_id})`
-                : d.patient_id || 'walk-in'
-
-              return (
-                <li
-                  key={d.transaction_id}
-                  className="flex items-start gap-3 py-2.5 text-xs"
-                >
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-bold">
-                      {supplyName} × {d.quantity_dispensed}
-                      {d.dosage_form ? ` (${d.dosage_form})` : ''}
-                    </p>
-                    <p className="truncate text-slate-500">
-                      {[
-                        d.therapeutic_type,
-                        batchObj?.batch_number || d.batch_id,
-                        `Patient: ${patientLabel}`,
-                        d.visit_id ? `Visit: ${d.visit_id}` : null,
-                        `By: ${userName(d.dispensed_by)}`,
-                      ]
-                        .filter(Boolean)
-                        .join(' · ')}
-                    </p>
-                  </div>
-                  {d.sync_status === 'pending' && (
-                    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
-                      PENDING
-                    </span>
-                  )}
-                  <span className="whitespace-nowrap text-slate-400">
-                    {fmtDate(d.dispensed_at)}
-                  </span>
-                </li>
-              )
-            })}
-            {dispensing.length === 0 && (
-              <li className="py-4 text-sm text-slate-400">Nothing recorded yet.</li>
-            )}
-          </ul>
         </section>
-
-       <AuditList
-          title="Stock adjustment audit trail"
-          icon={History}
-          items={adjustments.slice(0, 6).map((a) => ({
-            id: a.adjustment_id,
-            main: `${batches.find((b) => b.batch_id === a.batch_id)?.batch_number || a.batch_id}: ${a.previous_qty} → ${a.adjusted_qty} (${a.reason})`,
-            sub: `${a.note || 'No note'} · ${userName(a.adjusted_by)}`,
-            at: a.adjusted_at,
-          }))}
-        />
-      </div>
-
-      {dialog?.type === 'receive' && (
-        <ReceiveDialog onClose={() => setDialog(null)} />
       )}
-      {dialog?.type === 'dispense' && (
-        <DispenseDialog
-          initialSupply={dialog.supply_id}
-          onClose={() => setDialog(null)}
+
+      {/* TAB 2: FEFO BATCHES */}
+      {tab === 'batches' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Batch #</th>
+                  <th className="px-4 py-3.5">Medicine</th>
+                  <th className="px-4 py-3.5">Expiration</th>
+                  <th className="px-4 py-3.5">On Hand</th>
+                  <th className="px-4 py-3.5">Batch Status</th>
+                  <th className="px-5 py-3.5 text-right">Adjustment</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {batches
+                  .slice()
+                  .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date))
+                  .map((b) => {
+                    const s = supplies.find((x) => x.supply_id === b.supply_id)
+                    const expired = isExpired(b, today)
+                    const soon = !expired && b.quantity_on_hand > 0 && b.expiration_date <= soonCutoff
+
+                    return (
+                      <tr key={b.batch_id} className="transition hover:bg-indigo-50/40">
+                        <td className="px-5 py-3.5 font-mono text-xs font-bold text-indigo-deep">
+                          {b.batch_number}
+                          <span className="block text-[10px] font-normal text-slate-400">{b.batch_id}</span>
+                        </td>
+                        <td className="px-4 py-3.5 font-semibold text-slate-800">
+                          {s?.item_name || b.supply_id}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-700">
+                          {fmtDate(b.expiration_date)}
+                        </td>
+                        <td className="px-4 py-3.5 font-extrabold text-ink">{b.quantity_on_hand}</td>
+                        <td className="px-4 py-3.5">
+                          {expired ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                              <ShieldAlert className="h-3 w-3" /> Expired
+                            </span>
+                          ) : soon ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                              <Clock className="h-3 w-3" /> Expiring soon
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                              Active
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          {canAdjust ? (
+                            <button
+                              type="button"
+                              onClick={() => setAdjustForBatch(b)}
+                              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                            >
+                              Adjust stock
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: DISPENSING LOG */}
+      {tab === 'dispensing' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Transaction</th>
+                  <th className="px-4 py-3.5">Medicine &amp; Batch</th>
+                  <th className="px-4 py-3.5">Qty</th>
+                  <th className="px-4 py-3.5">Patient / Instructions</th>
+                  <th className="px-5 py-3.5">Dispensed By</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dispensing.map((d) => {
+                  const s = supplies.find((x) => x.supply_id === d.supply_id)
+                  const b = batches.find((x) => x.batch_id === d.batch_id)
+                  return (
+                    <tr key={d.transaction_id} className="hover:bg-slate-50/60">
+                      <td className="px-5 py-3.5 font-mono text-xs font-bold text-indigo-deep">
+                        {d.transaction_id}
+                        <span className="block text-[10px] font-normal text-slate-400">
+                          {fmtDate(d.dispensed_at)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs">
+                        <p className="font-bold text-slate-800">{s?.item_name || d.supply_id}</p>
+                        <p className="text-slate-500">Batch {b?.batch_number || d.batch_id}</p>
+                      </td>
+                      <td className="px-4 py-3.5 font-extrabold text-emerald-700">
+                        -{d.quantity_dispensed}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        <p className="font-semibold text-slate-700">
+                          {d.patient_id ? patientNameById.get(d.patient_id) || d.patient_id : 'Walk-in / General'}
+                        </p>
+                        {d.dosage_instructions && (
+                          <p className="text-slate-500">{d.dosage_instructions}</p>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs font-medium text-slate-600">
+                        {userName(d.dispensed_by)}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {dispensing.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-sm text-slate-500">
+                      No dispensing records yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 4: STOCK ADJUSTMENTS */}
+      {tab === 'adjustments' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Adjustment ID</th>
+                  <th className="px-4 py-3.5">Batch</th>
+                  <th className="px-4 py-3.5">Prev → New</th>
+                  <th className="px-4 py-3.5">Reason &amp; Note</th>
+                  <th className="px-5 py-3.5">Staff</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {adjustments.map((a) => (
+                  <tr key={a.adjustment_id} className="hover:bg-slate-50/60">
+                    <td className="px-5 py-3.5 font-mono text-xs font-bold text-indigo-deep">
+                      {a.adjustment_id}
+                      <span className="block text-[10px] font-normal text-slate-400">
+                        {fmtDate(a.adjusted_at)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3.5 font-mono text-xs text-slate-700">{a.batch_id}</td>
+                    <td className="px-4 py-3.5 text-xs font-bold text-ink">
+                      {a.previous_qty} → {a.adjusted_qty}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">
+                      <p className="font-bold text-slate-700">{a.reason}</p>
+                      {a.note && <p className="text-slate-500">{a.note}</p>}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs font-medium text-slate-600">
+                      {userName(a.adjusted_by)}
+                    </td>
+                  </tr>
+                ))}
+                {adjustments.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-sm text-slate-500">
+                      No stock adjustments recorded yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Receive Batch Modal */}
+      {canReceive && (
+        <ReceiveBatchModal
+          open={receiveOpen}
+          onClose={() => setReceiveOpen(false)}
+          supplies={supplies}
+          onSubmit={(payload) => {
+            receiveBatch(payload)
+            setReceiveOpen(false)
+          }}
         />
       )}
-      {dialog?.type === 'adjust' && (
-        <AdjustDialog batch={dialog.batch} onClose={() => setDialog(null)} />
+
+      {/* FEFO Dispense Modal */}
+      {canDispense && dispenseForSupply && (
+        <DispenseFefoModal
+          supply={dispenseForSupply}
+          batches={batches}
+          patients={patients}
+          onClose={() => setDispenseForSupply(null)}
+          onConfirm={(payload) => {
+            const res = dispense(payload)
+            if (res.ok) setDispenseForSupply(null)
+            return res
+          }}
+        />
+      )}
+
+      {/* Stock Adjustment Modal */}
+      {canAdjust && adjustForBatch && (
+        <AdjustStockModal
+          batch={adjustForBatch}
+          supply={supplies.find((s) => s.supply_id === adjustForBatch.supply_id)}
+          onClose={() => setAdjustForBatch(null)}
+          onConfirm={(payload) => {
+            adjustStock(payload)
+            setAdjustForBatch(null)
+          }}
+        />
       )}
     </div>
   )
 }
 
-function AuditList({ title, icon: Icon, items }) {
-  return (
-    <section className="card p-6">
-      <h3 className="flex items-center gap-2 text-base font-extrabold">
-        <Icon className="h-4 w-4 text-indigo-500" /> {title}
-      </h3>
-      <ul className="mt-3 divide-y divide-slate-100">
-        {items.map((i) => (
-          <li key={i.id} className="flex items-start gap-3 py-2.5 text-xs">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-bold">{i.main}</p>
-              <p className="truncate text-slate-500">{i.sub}</p>
-            </div>
-            {i.pending && (
-              <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold text-amber-700">
-                PENDING
-              </span>
-            )}
-            <span className="whitespace-nowrap text-slate-400">
-              {fmtDate(i.at)}
-            </span>
-          </li>
-        ))}
-        {items.length === 0 && (
-          <li className="py-4 text-sm text-slate-400">Nothing recorded yet.</li>
-        )}
-      </ul>
-    </section>
-  )
-}
-
-function ReceiveDialog({ onClose }) {
-  const { supplies, receiveBatch } = useWorkspace()
+function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
   const [f, setF] = useState({
-    supply_id: '',
+    supply_id: supplies[0]?.supply_id || '',
     item_name: '',
-    medicine_type: THERAPEUTIC_TYPES[0],
-    dosage_form: DOSAGE_FORM_TYPES[0],
-    dosages_in_batch: '',
+    medicine_type: '',
+    dosage_form: '',
+    unit: 'tablet',
     batch_number: '',
     expiration_date: '',
     quantity: '',
   })
-  const [err, setErr] = useState('')
 
-  const set = (k) => (e) => {
-    setF((prev) => ({ ...prev, [k]: e.target.value }))
-    setErr('')
-  }
+  useEffect(() => {
+    if (!open) return
+    const first = supplies[0]
+    setF({
+      supply_id: first?.supply_id || '',
+      item_name: '',
+      medicine_type: first?.category || '',
+      dosage_form: first?.dosage_form || '',
+      unit: first?.unit || 'tablet',
+      batch_number: '',
+      expiration_date: '',
+      quantity: '',
+    })
+  }, [open, supplies])
 
-  const handleNameChange = (e) => {
-    const val = e.target.value
-    const found = supplies.find(
-      (s) => s.item_name.toLowerCase() === val.trim().toLowerCase()
-    )
-    setF((prev) => ({
-      ...prev,
-      item_name: val,
-      supply_id: found ? found.supply_id : '',
-    }))
-    setErr('')
-  }
+  if (!open) return null
+
+  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
 
   const submit = (e) => {
     e.preventDefault()
-    const totalDosages = Number(f.dosages_in_batch || f.quantity)
-    if (!f.item_name.trim()) {
-      return setErr('Enter the exact name of the medicine.')
-    }
-    if (!f.expiration_date || f.expiration_date <= todayISO()) {
-      return setErr(
-        'This batch is already expired and cannot be received into usable stock.'
-      )
-    }
-    if (!(totalDosages > 0)) {
-      return setErr('Enter how many dosages are in this batch (greater than zero).')
-    }
-    receiveBatch({
-      ...f,
-      dosages_in_batch: totalDosages,
-      quantity: totalDosages,
-    })
-    onClose()
+    if (!f.batch_number.trim() || !f.expiration_date || Number(f.quantity) <= 0) return
+    onSubmit(f)
   }
 
   return (
-    <Modal open onClose={onClose} label="Receive supplies">
+    <Modal open onClose={onClose} width="max-w-lg" label="Receive stock batch">
       <form onSubmit={submit}>
-        <h2 className="text-xl font-extrabold">Receive supplies</h2>
-        <p className="text-sm text-slate-500">
-          Enter the exact medicine name, choose its medicine type and dosage type,
-          and specify how many dosages are in the batch.
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          Inventory Clerk · Stock Intake
         </p>
-        <div className="mt-5 space-y-3">
-          <div>
-            <label className="label">Medicine name *</label>
-            <input
-              required
-              list="medicine-name-suggestions"
-              className="input"
-              placeholder="e.g. Paracetamol 500mg"
-              value={f.item_name}
-              onChange={handleNameChange}
-            />
-            <datalist id="medicine-name-suggestions">
-              {supplies.map((s) => (
-                <option key={s.supply_id} value={s.item_name} />
-              ))}
-            </datalist>
-          </div>
-          <div>
-            <label className="label">Medicine type *</label>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">Receive Medicine Batch</h2>
+        <p className="text-sm text-slate-500">
+          Add a new batch with expiration date for automatic FEFO prioritization.
+        </p>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="label">Existing Supply Item</label>
             <select
               className="input"
-              value={f.medicine_type}
-              onChange={set('medicine_type')}
+              value={f.supply_id}
+              onChange={(e) => {
+                const chosen = supplies.find((s) => s.supply_id === e.target.value)
+                setF((prev) => ({
+                  ...prev,
+                  supply_id: e.target.value,
+                  medicine_type: chosen?.category || prev.medicine_type,
+                  dosage_form: chosen?.dosage_form || prev.dosage_form,
+                  unit: chosen?.unit || prev.unit,
+                }))
+              }}
             >
-              {THERAPEUTIC_TYPES.map((t) => (
-                <option key={t} value={t}>
-                  {t}
+              {supplies.map((s) => (
+                <option key={s.supply_id} value={s.supply_id}>
+                  {s.item_name} ({s.supply_id})
                 </option>
               ))}
             </select>
           </div>
-          <div>
-            <label className="label">Dosage type *</label>
-            <select
+
+          <div className="sm:col-span-2">
+            <label className="label">Or New Item Name (optional)</label>
+            <input
+              type="text"
               className="input"
+              placeholder="Leave blank to add batch to selected item above"
+              value={f.item_name}
+              onChange={set('item_name')}
+            />
+          </div>
+
+          <div>
+            <label className="label">Batch Number *</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="e.g., BATCH-2026-A1"
+              value={f.batch_number}
+              onChange={set('batch_number')}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="label">Expiration Date *</label>
+            <input
+              type="date"
+              className="input"
+              value={f.expiration_date}
+              onChange={set('expiration_date')}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="label">Quantity Received *</label>
+            <input
+              type="number"
+              min="1"
+              className="input"
+              placeholder="e.g., 100"
+              value={f.quantity}
+              onChange={set('quantity')}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="label">Dosage Form / Unit</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="e.g., Tablet / Capsule / Bottle"
               value={f.dosage_form}
               onChange={set('dosage_form')}
-            >
-              {DOSAGE_FORM_TYPES.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="grid gap-3 sm:grid-cols-3">
-            <div>
-              <label className="label">Batch number *</label>
-              <input
-                required
-                className="input"
-                placeholder="PCM-2611-C"
-                value={f.batch_number}
-                onChange={set('batch_number')}
-              />
-            </div>
-            <div>
-              <label className="label">Expiration date *</label>
-              <input
-                required
-                type="date"
-                className="input"
-                value={f.expiration_date}
-                onChange={set('expiration_date')}
-              />
-            </div>
-            <div>
-              <label className="label">Dosages in batch *</label>
-              <input
-                required
-                type="number"
-                min="1"
-                className="input"
-                placeholder="e.g. 100"
-                value={f.dosages_in_batch}
-                onChange={set('dosages_in_batch')}
-              />
-            </div>
+            />
           </div>
         </div>
-        {err && <p className="mt-3 text-xs font-semibold text-rose-600">{err}</p>}
+
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="btn-ghost">
             Cancel
           </button>
           <button type="submit" className="btn-dark py-2">
-            Receive batch
+            Save batch
           </button>
         </div>
       </form>
@@ -592,278 +739,203 @@ function ReceiveDialog({ onClose }) {
   )
 }
 
-function DispenseDialog({ initialSupply, onClose }) {
-  const { supplies, batches, patients, visits, dispense } = useWorkspace()
-  const today = todayISO()
-  const [supply_id, setSupply] = useState(
-    initialSupply || supplies[0]?.supply_id || 'MED-01'
-  )
-  const [therapeutic_type, setTherapeuticType] = useState(THERAPEUTIC_TYPES[0])
-  const [dosage_form, setDosageForm] = useState(DOSAGE_FORM_TYPES[0])
-  const [quantity, setQty] = useState(initialSupply === undefined ? 40 : 1)
-  const [patient_id, setPatient] = useState('')
-  const [done, setDone] = useState(null)
+function DispenseFefoModal({ supply, batches, patients, onClose, onConfirm }) {
+  const [qty, setQty] = useState(1)
+  const [patientId, setPatientId] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [error, setError] = useState('')
 
-  const supply = supplyById(supply_id)
-  const plan = planFefo(batches, supply_id, Number(quantity) || 0)
-  const expiredHere = batches.filter(
-    (b) => b.supply_id === supply_id && isExpired(b, today) && b.quantity_on_hand > 0
+  const preview = useMemo(
+    () => planFefo(batches, supply.supply_id, Math.max(1, Number(qty) || 1), todayISO()),
+    [batches, supply.supply_id, qty],
   )
-  const lastVisit = visits
-    .filter((v) => v.patient_id === patient_id)
-    .sort((a, b) => b.visit_date.localeCompare(a.visit_date))[0]
 
-  if (done) {
-    return (
-      <Modal open onClose={onClose} label="Dispensed">
-        <div className="text-center">
-          <span className="mx-auto grid h-12 w-12 place-items-center rounded-full bg-emerald-50 text-emerald-600">
-            <CircleCheck className="h-6 w-6" />
-          </span>
-          <h2 className="mt-3 text-xl font-extrabold">
-            Dispensed {quantity} {supply?.unit}s
-          </h2>
-          <p className="mt-1 text-xs text-slate-500">
-            {therapeutic_type} · {dosage_form}
-          </p>
-          <ul className="mt-3 space-y-1 text-sm">
-            {done.allocations.map((a) => (
-              <li key={a.batch.batch_id}>
-                {a.quantity} from <b className="font-mono">{a.batch.batch_number}</b>{' '}
-                <span className="text-slate-400">
-                  (exp {fmtDate(a.batch.expiration_date)})
-                </span>
-              </li>
-            ))}
-          </ul>
-          <button type="button" onClick={onClose} className="btn-dark mt-5">
-            Done
-          </button>
-        </div>
-      </Modal>
-    )
+  const submit = (e) => {
+    e.preventDefault()
+    const numQty = Number(qty)
+    if (!numQty || numQty <= 0) {
+      setError('Enter a valid quantity greater than 0.')
+      return
+    }
+    const res = onConfirm({
+      supply_id: supply.supply_id,
+      dosage_form: supply.dosage_form || null,
+      dosage_instructions: instructions.trim(),
+      quantity: numQty,
+      patient_id: patientId || null,
+    })
+    if (!res?.ok) {
+      setError(`Insufficient usable stock. Available: ${res?.available ?? preview.available}`)
+    }
   }
 
   return (
-    <Modal open onClose={onClose} label="Dispense supply">
-      <h2 className="text-xl font-extrabold">Dispense supply</h2>
-      <p className="text-sm text-slate-500">
-        Batches are picked automatically — earliest expiry first.
-      </p>
-      <div className="mt-5 space-y-3">
-        <div>
-          <label className="label">Supply item</label>
-          <select
-            className="input"
-            value={supply_id}
-            onChange={(e) => setSupply(e.target.value)}
-          >
-            {supplies.map((s) => (
-              <option key={s.supply_id} value={s.supply_id}>
-                {s.item_name}
-              </option>
-            ))}
-          </select>
-        </div>
+    <Modal open onClose={onClose} width="max-w-lg" label="Dispense medicine using FEFO">
+      <form onSubmit={submit}>
+        <p className="tracked text-[10px] font-bold uppercase text-emerald-600">
+          First-Expired, First-Out (FEFO) Allocation
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Dispense · {supply.item_name}
+        </h2>
+        <p className="text-sm text-slate-500">
+          Earliest non-expired batches are allocated automatically before later batches.
+        </p>
 
-        <div>
-          <label className="label">Therapeutic type</label>
-          <select
-            className="input"
-            value={therapeutic_type}
-            onChange={(e) => setTherapeuticType(e.target.value)}
-          >
-            {THERAPEUTIC_TYPES.map((t) => (
-              <option key={t} value={t}>
-                {t}
-              </option>
-            ))}
-          </select>
-        </div>
+        <div className="mt-4 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label">Quantity ({supply.unit || 'units'}) *</label>
+              <input
+                type="number"
+                min="1"
+                className="input"
+                value={qty}
+                onChange={(e) => {
+                  setError('')
+                  setQty(e.target.value)
+                }}
+                required
+              />
+            </div>
 
-        <div className="grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="label">Dosage form type</label>
-            <select
-              className="input"
-              value={dosage_form}
-              onChange={(e) => setDosageForm(e.target.value)}
-            >
-              {DOSAGE_FORM_TYPES.map((d) => (
-                <option key={d} value={d}>
-                  {d}
-                </option>
-              ))}
-            </select>
+            <div>
+              <label className="label">Patient (optional)</label>
+              <select
+                className="input"
+                value={patientId}
+                onChange={(e) => setPatientId(e.target.value)}
+              >
+                <option value="">General / Unlinked</option>
+                {patients.map((p) => (
+                  <option key={p.patient_id} value={p.patient_id}>
+                    {p.first_name} {p.last_name} ({p.patient_id})
+                  </option>
+                ))}
+              </select>
+            </div>
           </div>
+
           <div>
-            <label className="label">Dosage / Quantity ({supply?.unit}s)</label>
+            <label className="label">Dosage / Dispensing Instructions</label>
             <input
-              type="number"
-              min="1"
+              type="text"
               className="input"
-              value={quantity}
-              onChange={(e) => setQty(e.target.value)}
+              placeholder="e.g., 1 tablet every 8 hours after meals for 3 days"
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
             />
           </div>
-        </div>
 
-        <div>
-          <label className="label">Patient (optional)</label>
-          <select
-            className="input"
-            value={patient_id}
-            onChange={(e) => setPatient(e.target.value)}
-          >
-            <option value="">Walk-in / not linked</option>
-            {patients.map((p) => (
-              <option key={p.patient_id} value={p.patient_id}>
-                {p.patient_id} · {p.first_name} {p.last_name}
-              </option>
-            ))}
-          </select>
-        </div>
-      </div>
-
-      <div className="mt-4 rounded-xl bg-slate-50 p-4">
-        <p className="tracked text-[10px] font-bold uppercase text-slate-500">
-          FEFO allocation preview
-        </p>
-        {expiredHere.map((b) => (
-          <p
-            key={b.batch_id}
-            className="mt-2 flex items-center gap-2 text-xs font-semibold text-rose-700"
-          >
-            <Ban className="h-3.5 w-3.5" /> {b.batch_number} expired{' '}
-            {fmtDate(b.expiration_date)} — skipped
-          </p>
-        ))}
-        {plan.ok &&
-          plan.allocations.map((a, i) => (
-            <p key={a.batch.batch_id} className="mt-2 flex items-center gap-2 text-sm">
-              <span className="grid h-5 w-5 place-items-center rounded-full bg-indigo-600 text-[10px] font-bold text-white">
-                {i + 1}
-              </span>
-              <b>{a.quantity}</b> from{' '}
-              <span className="font-mono">{a.batch.batch_number}</span>{' '}
-              <span className="text-xs text-slate-400">
-                exp {fmtDate(a.batch.expiration_date)} ·{' '}
-                {a.batch.quantity_on_hand - a.quantity} left
-              </span>
+          {/* FEFO Allocation Preview */}
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-xs">
+            <p className="font-extrabold uppercase tracking-wider text-indigo-700">
+              FEFO Batch Allocation Preview ({preview.available} usable available)
             </p>
-          ))}
-        {plan.ok && plan.allocations.length > 1 && (
-          <p className="mt-2 text-xs font-semibold text-indigo-700">
-            Split across {plan.allocations.length} batches because the earliest
-            batch is short.
-          </p>
-        )}
-        {!plan.ok && (
-          <p className="mt-2 text-sm font-semibold text-rose-700">
-            Only {plan.available} usable {supply?.unit}s available.
-          </p>
-        )}
-      </div>
+            {preview.ok ? (
+              <ul className="mt-2 space-y-1">
+                {preview.allocations.map((a) => (
+                  <li key={a.batch.batch_id} className="flex items-center justify-between font-semibold text-slate-700">
+                    <span>
+                      Batch <b>{a.batch.batch_number}</b> · Exp {fmtDate(a.batch.expiration_date)}
+                    </span>
+                    <span className="text-emerald-700">Take {a.quantity}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1.5 font-semibold text-rose-600">
+                Requested quantity exceeds usable non-expired stock ({preview.available} available).
+              </p>
+            )}
+          </div>
 
-      <div className="mt-5 flex justify-end gap-2">
-        <button type="button" onClick={onClose} className="btn-ghost">
-          Cancel
-        </button>
-        <button
-          type="button"
-          disabled={!plan.ok || !(Number(quantity) > 0)}
-          onClick={() =>
-            setDone(
-              dispense({
-                supply_id,
-                therapeutic_type,
-                dosage_form,
-                quantity,
-                patient_id,
-                visit_id: lastVisit?.visit_id,
-              })
-            )
-          }
-          className="btn-dark py-2 disabled:opacity-40"
-        >
-          Confirm dispensing
-        </button>
-      </div>
+          {error && <p className="text-xs font-bold text-rose-600">{error}</p>}
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" disabled={!preview.ok} className="btn-dark py-2 disabled:opacity-40">
+            Confirm dispensing
+          </button>
+        </div>
+      </form>
     </Modal>
   )
 }
 
-function AdjustDialog({ batch, onClose }) {
-  const { adjustStock } = useWorkspace()
+function AdjustStockModal({ batch, supply, onClose, onConfirm }) {
   const [qty, setQty] = useState(batch.quantity_on_hand)
-  const [reason, setReason] = useState('Physical Count')
+  const [reason, setReason] = useState('Physical count reconciliation')
   const [note, setNote] = useState('')
 
   const submit = (e) => {
     e.preventDefault()
-    adjustStock({
+    if (Number(qty) < 0) return
+    onConfirm({
       batch_id: batch.batch_id,
-      adjusted_qty: qty,
+      adjusted_qty: Number(qty),
       reason,
-      note,
+      note: note.trim(),
     })
-    onClose()
   }
 
   return (
-    <Modal open onClose={onClose} label="Adjust stock">
+    <Modal open onClose={onClose} width="max-w-md" label="Adjust batch stock">
       <form onSubmit={submit}>
-        <h2 className="text-xl font-extrabold">Physical stock adjustment</h2>
-        <p className="text-sm text-slate-500">
-          {batch.supply?.item_name || batch.supply_id} ·{' '}
-          <span className="font-mono">{batch.batch_number}</span> · system count{' '}
-          {batch.quantity_on_hand}
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          Inventory Clerk · Stock Adjustment
         </p>
-        <div className="mt-5 grid gap-3 sm:grid-cols-2">
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Adjust Batch · {batch.batch_number}
+        </h2>
+        <p className="text-sm text-slate-500">
+          {supply?.item_name || batch.supply_id} · Current on-hand: <b>{batch.quantity_on_hand}</b>
+        </p>
+
+        <div className="mt-4 space-y-3">
           <div>
-            <label className="label">Counted quantity *</label>
+            <label className="label">New Quantity On Hand *</label>
             <input
-              required
               type="number"
               min="0"
               className="input"
               value={qty}
               onChange={(e) => setQty(e.target.value)}
+              required
             />
           </div>
+
           <div>
             <label className="label">Reason *</label>
-            <select
-              className="input"
-              value={reason}
-              onChange={(e) => setReason(e.target.value)}
-            >
-              <option value="Physical Count">Physical Count</option>
-              <option value="Damaged">Damaged</option>
-              <option value="Audit">Audit</option>
+            <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
+              <option value="Physical count reconciliation">Physical count reconciliation</option>
+              <option value="Damaged / spoiled stock">Damaged / spoiled stock</option>
+              <option value="Expired batch removal">Expired batch removal</option>
+              <option value="Data entry correction">Data entry correction</option>
             </select>
           </div>
-          <div className="sm:col-span-2">
-            <label className="label">Reason note *</label>
-            <textarea
-              required
-              rows={2}
+
+          <div>
+            <label className="label">Audit Note</label>
+            <input
+              type="text"
               className="input"
-              placeholder="Explain the difference"
+              placeholder="Optional remarks for audit log..."
               value={note}
               onChange={(e) => setNote(e.target.value)}
             />
           </div>
         </div>
-        <p className="mt-3 text-[11px] text-slate-400">
-          Adjustments create a permanent audit record and cannot be edited.
-        </p>
+
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" onClick={onClose} className="btn-ghost">
             Cancel
           </button>
           <button type="submit" className="btn-dark py-2">
-            Record adjustment
+            Save adjustment
           </button>
         </div>
       </form>
