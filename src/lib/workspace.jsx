@@ -12,9 +12,11 @@ export const isExpired = (batch, today = todayISO()) => batch.expiration_date <=
 const uuid = () => (crypto.randomUUID ? crypto.randomUUID() : String(Math.random()).slice(2))
 
 // Role matchers
-export const isClerk = (u) => /clerk/i.test(`${u?.role || ''} ${u?.title || ''}`)
-export const isController = (u) => /controller/i.test(`${u?.role || ''} ${u?.title || ''}`)
-export const isBhw = (u) => /barangay health worker|\bbhw\b/i.test(`${u?.role || ''} ${u?.title || ''}`)
+export const isDoctor = (u) => /doctor|\bmd\b/i.test(`${u?.role || ''} ${u?.title || ''}`) || (u?.role || '').toLowerCase() === 'doctor'
+export const isNurse = (u) => /nurse|\brn\b/i.test(`${u?.role || ''} ${u?.title || ''}`) || (u?.role || '').toLowerCase() === 'nurse'
+export const isClerk = (u) => /clerk/i.test(`${u?.role || ''} ${u?.title || ''}`) || (u?.role || '').toLowerCase() === 'clerk'
+export const isController = (u) => /controller/i.test(`${u?.role || ''} ${u?.title || ''}`) || (u?.role || '').toLowerCase() === 'controller'
+export const isBhw = (u) => /barangay health worker|\bbhw\b/i.test(`${u?.role || ''} ${u?.title || ''}`) || (u?.role || '').toLowerCase() === 'bhw'
 
 const PATIENT_PERM = /^(patients?|visits?)[._:\-]/i
 const INVENTORY_PERM = /^(inventory|supplies|batches|dispens)/i
@@ -141,6 +143,10 @@ export function WorkspaceProvider({ children }) {
 
   const can = useCallback((perm) => {
     if (!user) return false
+    // Nurse: can record vitals only; cannot create, document, or complete visits
+    if (isNurse(user)) {
+      return perm === 'visits.vitals'
+    }
     if (isController(user)) {
       return SYNC_PERM.test(perm)
     }
@@ -150,6 +156,10 @@ export function WorkspaceProvider({ children }) {
     if (isClerk(user)) {
       if (!INVENTORY_PERM.test(perm)) return false
       return (PERMISSIONS[user.role] || []).includes(perm)
+    }
+    if (isDoctor(user)) {
+      if (perm === 'visits.vitals') return false
+      if (['patients.history', 'visits.clinical', 'visits.complete'].includes(perm)) return true
     }
     const rolePerms = PERMISSIONS[user.role]
     if (Array.isArray(rolePerms)) {
@@ -162,7 +172,7 @@ export function WorkspaceProvider({ children }) {
   }, [user])
 
   const canAccessDashboard = !!user && !isClerk(user)
-  const canAccessPatients = !!user && (isBhw(user) || (!isClerk(user) && !isController(user)))
+  const canAccessPatients = !!user && (isBhw(user) || isNurse(user) || isDoctor(user) || (!isClerk(user) && !isController(user)))
   const canAccessInventory = !!user && !isController(user)
   const canAccessSync = !!user && isController(user)
 
@@ -203,22 +213,166 @@ export function WorkspaceProvider({ children }) {
     return patient
   }
 
+  const dispense = useCallback(({
+    supply_id,
+    batch_id = null,
+    therapeutic_type = null,
+    dosage_form = null,
+    dosage_instructions = '',
+    quantity,
+    patient_id = null,
+    visit_id = null,
+  }) => {
+    const qty = Number(quantity)
+    if (!supply_id || qty <= 0) return { ok: false, available: 0, allocations: [] }
+
+    const today = todayISO()
+    let allocations = []
+
+    if (batch_id) {
+      const targetBatch = batches.find(
+        (b) => b.batch_id === batch_id && b.supply_id === supply_id && !isExpired(b, today)
+      )
+      if (!targetBatch || qty > targetBatch.quantity_on_hand) {
+        return { ok: false, available: targetBatch?.quantity_on_hand || 0, allocations: [] }
+      }
+      allocations = [{ batch: targetBatch, quantity: qty }]
+    } else {
+      const plan = planFefo(batches, supply_id, qty, today)
+      if (!plan.ok) return plan
+      allocations = plan.allocations
+    }
+
+    const take = new Map(
+      allocations.map((allocation) => [
+        allocation.batch.batch_id,
+        allocation.quantity,
+      ])
+    )
+
+    setBatches((prevBatches) =>
+      prevBatches.map((batch) =>
+        take.has(batch.batch_id)
+          ? {
+              ...batch,
+              quantity_on_hand: Math.max(0, batch.quantity_on_hand - take.get(batch.batch_id)),
+              sync_status: status(),
+            }
+          : batch
+      )
+    )
+
+    const dispensedAt = new Date().toISOString()
+    const rows = allocations.map((allocation) => {
+      seq.current.dispense += 1
+      return {
+        transaction_id: `DSP-${String(seq.current.dispense).padStart(4, '0')}`,
+        client_uuid: uuid(),
+        patient_id: patient_id || null,
+        visit_id: visit_id || null,
+        supply_id,
+        therapeutic_type: therapeutic_type || null,
+        dosage_form: dosage_form || allocation.batch.dosage_form || null,
+        dosage_instructions: dosage_instructions || '',
+        batch_id: allocation.batch.batch_id,
+        quantity_dispensed: allocation.quantity,
+        dispensed_by: user?.id,
+        dispensed_at: dispensedAt,
+        sync_status: status(),
+      }
+    })
+
+    setDispensing((prevDispensing) => [...rows, ...prevDispensing])
+
+    if (!isOnline) {
+      log('pending', `${rows.length} dispensing record(s) queued offline`)
+    }
+
+    return { ok: true, available: allocations.reduce((s, a) => s + a.batch.quantity_on_hand, 0), allocations }
+  }, [batches, isOnline, user?.id]) // eslint-disable-line
+
+  const recordDispensedItems = (items, patient_id, visit_id) => {
+    if (!isDoctor(user) || !Array.isArray(items)) return
+    for (const med of items) {
+      if (med.supply_id && Number(med.quantity_dispensed) > 0) {
+        dispense({
+          supply_id: med.supply_id,
+          batch_id: med.batch_id || null,
+          dosage_form: med.form || null,
+          dosage_instructions: med.dosage_instructions || '',
+          quantity: Number(med.quantity_dispensed),
+          patient_id,
+          visit_id,
+        })
+      }
+    }
+  }
+
+  const updateVisit = (visit_id, data, markDone = false) => {
+    const target = visits.find((v) => v.visit_id === visit_id)
+    if (!target) return null
+
+    // Nurse: strictly update vitals_json only on the existing queued visit
+    if (isNurse(user)) {
+      const updatedVitals = {
+        ...target,
+        vitals_json: {
+          ...(target.vitals_json || {}),
+          ...(data?.vitals_json || {}),
+        },
+        sync_status: status(),
+      }
+      setVisits((prev) => prev.map((v) => (v.visit_id === visit_id ? updatedVitals : v)))
+      return updatedVitals
+    }
+
+    const updated = {
+      ...target,
+      attending_staff_id: isDoctor(user) ? user?.id : target.attending_staff_id,
+      purpose_of_visit: data?.purpose_of_visit ?? target.purpose_of_visit,
+      vitals_json: target.vitals_json || {},
+      chief_complaint: data?.chief_complaint ?? target.chief_complaint,
+      diagnosis: isDoctor(user) ? (data?.diagnosis ?? target.diagnosis) : target.diagnosis,
+      clinical_notes: isDoctor(user) ? (data?.clinical_notes ?? target.clinical_notes) : target.clinical_notes,
+      prescription_notes: isDoctor(user) ? (data?.prescription_notes ?? target.prescription_notes) : target.prescription_notes,
+      queue_status: markDone || isDoctor(user) ? 'done' : (target.queue_status || 'waiting'),
+      sync_status: status(),
+    }
+
+    const nextVisits = visits.map((v) => (v.visit_id === visit_id ? updated : v))
+    setVisits(nextVisits)
+    recordDispensedItems(data?.dispensed_medicines, target.patient_id, visit_id)
+    return updated
+  }
+
   const addVisit = (patient_id, data) => {
+    // Nurse cannot create new visits—vitals only onto existing BHW-logged visits
+    if (isNurse(user)) return null
+
+    // Prevent duplicate "waiting" visits for the same patient
+    const existingWaiting = visits.find(
+      (v) => v.patient_id === patient_id && v.queue_status === 'waiting'
+    )
+    if (existingWaiting) {
+      return updateVisit(existingWaiting.visit_id, data, isDoctor(user))
+    }
+
     seq.current.visit += 1
     const now = new Date().toISOString()
+    const visitId = `VIS-${String(seq.current.visit).padStart(4, '0')}`
     const visit = {
-      visit_id: `VIS-${String(seq.current.visit).padStart(4, '0')}`,
+      visit_id: visitId,
       client_uuid: uuid(),
       patient_id,
       attending_staff_id: user?.id,
       visit_date: todayISO(),
       purpose_of_visit: data?.purpose_of_visit || '',
-      vitals_json: data?.vitals_json || {},
+      vitals_json: {},
       chief_complaint: data?.chief_complaint || '',
-      diagnosis: data?.diagnosis || '',
-      clinical_notes: data?.clinical_notes || '',
-      prescription_notes: data?.prescription_notes || '',
-      queue_status: 'waiting',
+      diagnosis: isDoctor(user) ? (data?.diagnosis || '') : '',
+      clinical_notes: isDoctor(user) ? (data?.clinical_notes || '') : '',
+      prescription_notes: isDoctor(user) ? (data?.prescription_notes || '') : '',
+      queue_status: isDoctor(user) ? 'done' : 'waiting',
       sync_status: status(),
     }
 
@@ -237,6 +391,8 @@ export function WorkspaceProvider({ children }) {
         }
       })
     )
+
+    recordDispensedItems(data?.dispensed_medicines, patient_id, visitId)
 
     if (!isOnline) {
       log('pending', `Visit ${visit.visit_id} queued for ${patient_id}`)
@@ -304,65 +460,6 @@ export function WorkspaceProvider({ children }) {
     setBatches((b) => [...b, batch])
     return batch
   }
-
-  const dispense = ({
-  supply_id,
-  therapeutic_type,
-  dosage_form,
-  quantity,
-  patient_id,
-  visit_id,
-}) => {
-  const qty = Number(quantity)
-  const plan = planFefo(batches, supply_id, qty)
-  if (!plan.ok) return plan
-
-  const take = new Map(
-    plan.allocations.map((allocation) => [
-      allocation.batch.batch_id,
-      allocation.quantity,
-    ])
-  )
-
-  setBatches((prevBatches) =>
-    prevBatches.map((batch) =>
-      take.has(batch.batch_id)
-        ? {
-            ...batch,
-            quantity_on_hand: batch.quantity_on_hand - take.get(batch.batch_id),
-            sync_status: status(),
-          }
-        : batch
-    )
-  )
-
-  const dispensedAt = new Date().toISOString()
-  const rows = plan.allocations.map((allocation) => {
-    seq.current.dispense += 1
-    return {
-      transaction_id: `DSP-${String(seq.current.dispense).padStart(4, '0')}`,
-      client_uuid: uuid(),
-      patient_id: patient_id || null,
-      visit_id: visit_id || null,
-      supply_id,
-      therapeutic_type: therapeutic_type || null,
-      dosage_form: dosage_form || null,
-      batch_id: allocation.batch.batch_id,
-      quantity_dispensed: allocation.quantity,
-      dispensed_by: user?.id,
-      dispensed_at: dispensedAt,
-      sync_status: status(),
-    }
-  })
-
-  setDispensing((prevDispensing) => [...rows, ...prevDispensing])
-
-  if (!isOnline) {
-    log('pending', `${rows.length} dispensing record(s) queued offline`)
-  }
-
-  return plan
-}
 
   const adjustStock = ({ batch_id, adjusted_qty, reason, note }) => {
     const batch = batches.find((b) => b.batch_id === batch_id)
@@ -432,7 +529,7 @@ export function WorkspaceProvider({ children }) {
   const value = {
     user, signIn, signOut, can, canAccessDashboard, canAccessPatients, canAccessInventory, canAccessSync,
     patients, visits, batches, dispensing, adjustments, supplies, users: USERS,
-    registerPatient, addVisit, markVisitDone, receiveBatch, dispense, adjustStock,
+    registerPatient, addVisit, updateVisit, markVisitDone, receiveBatch, dispense, adjustStock,
     isOnline, simulateOffline, setSimulateOffline, syncing, pendingCount, lastSync, syncLog, runSync,
   }
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
