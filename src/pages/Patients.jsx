@@ -403,7 +403,7 @@ function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
           </span>
         </div>
 
-        {/* Patient identity row with Add vitals button directly beside patient name for Nurse only */}
+        {/* Patient identity row with Add vitals button aligned on the far right for Nurse only */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
             <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-extrabold text-white shadow-sm">
@@ -422,8 +422,10 @@ function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
               </div>
               <p className="mt-1 font-mono text-sm font-bold text-indigo-600">{patient.patient_id}</p>
             </div>
+          </div>
 
-            {nurseRole && (
+          {nurseRole && (
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               <button
                 type="button"
                 onClick={onAddVitals}
@@ -431,11 +433,11 @@ function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
               >
                 <Thermometer className="h-4 w-4" /> Add vitals
               </button>
-            )}
-          </div>
+            </div>
+          )}
 
           {doctorRole && (
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="ml-auto flex flex-wrap items-center gap-2">
               {hasWaitingVisit ? (
                 <button
                   type="button"
