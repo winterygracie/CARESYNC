@@ -34,18 +34,19 @@ export default function VitalsDialog({ patient, onClose }) {
 
   const save = (e) => {
     e.preventDefault()
+    if (!isNurse(user)) return
     recordVitals(patient.patient_id, f)
     onClose()
   }
 
   return (
-    <Modal open onClose={onClose} width="max-w-lg" label="Record vitals">
+    <Modal open onClose={onClose} width="max-w-lg" label="Add vitals">
       <form onSubmit={save}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          {user?.role} · Triage &amp; Vitals
+          {user?.role} · Vitals
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
-          Record vitals · {patient.first_name} {patient.last_name}
+          Add vitals · {patient.first_name} {patient.last_name}
         </h2>
         <p className="text-sm text-slate-500">
           Saved to {patient.patient_id}’s active queue / visit record for the attending doctor.
@@ -108,7 +109,7 @@ export default function VitalsDialog({ patient, onClose }) {
           </div>
 
           <div className="sm:col-span-2">
-            <label className="label">Chief complaint / triage note</label>
+            <label className="label">Chief complaint</label>
             <input
               type="text"
               className="input"
