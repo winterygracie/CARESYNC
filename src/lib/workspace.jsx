@@ -540,6 +540,3 @@ export const userName = (id) => USERS.find((u) => u.id === id)?.full_name || 'â€
 export const supplyById = (id) => SUPPLIES.find((s) => s.supply_id === id)
 export const fmtDate = (iso) => (iso ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : 'â€”')
 export const initials = (name) => (name || '').replace(/^(Dr|Nurse)\.?\s+/i, '').trim().split(/\s+/).filter(Boolean).map((w) => w[0]).slice(0, 2).join('').toUpperCase()
-Commit Message
-Bash
-git commit -m "Add markPatientQueueDone and block nurse visit mutations in workspace"
