@@ -12,7 +12,6 @@ export default function Patients() {
   const [queueOnly, setQueueOnly] = useState(false)
   const [selectedId, setSelectedId] = useState(null)
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
-  // visitFor = patient the dialog is for; continuingVisit = existing "waiting" visit to update (null = new visit)
   const [visitFor, setVisitFor] = useState(null)
   const [continuingVisit, setContinuingVisit] = useState(null)
 
@@ -53,11 +52,10 @@ export default function Patients() {
     [selected, visits],
   )
 
-  const doctorRole = isDoctor(user)
+  const doctorRole = isDoctor(user) && !isNurse(user)
   const nurseRole = isNurse(user)
 
   const openNewVisit = (patient) => {
-    // Nurse cannot start a new visit; Doctor only
     if (!doctorRole) return
     setContinuingVisit(null)
     setVisitFor(patient)
@@ -79,7 +77,6 @@ export default function Patients() {
       <h1 className="text-4xl font-extrabold tracking-tight">Patients &amp; Records</h1>
       <p className="mt-1 text-slate-500">Find patient profiles, review visit history, and document care.</p>
 
-      {/* Pinned action bar: stays visible while scrolling, even with a patient chart open */}
       <div className="sticky top-0 z-20 -mx-2 mt-6 flex flex-wrap items-center gap-3 bg-white/90 px-2 py-3 backdrop-blur">
         <label className="relative flex flex-1 items-center sm:max-w-md">
           <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
@@ -111,7 +108,7 @@ export default function Patients() {
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {can('visits.complete') && (
+          {doctorRole && can('visits.complete') && (
             <button
               type="button"
               disabled={!activeWaitingVisit}
@@ -249,13 +246,12 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
     .filter((v) => v.patient_id === patient.patient_id)
     .sort((a, b) => b.visit_date.localeCompare(a.visit_date))
   const meds = dispensing.filter((d) => d.patient_id === patient.patient_id)
-  const doctorRole = isDoctor(user)
+  const doctorRole = isDoctor(user) && !isNurse(user)
   const nurseRole = isNurse(user)
   const canViewHistory = doctorRole || can('patients.history')
-  const canComplete = can('visits.complete')
+  const canComplete = doctorRole && can('visits.complete')
   const age = Math.floor((Date.now() - new Date(patient.dob)) / 3.15576e10)
 
-  // Automatic status: 1 or more recorded visits = Returning, 0 = First-Time
   const isReturning = history.length >= 1
   const waitingVisit = history.find((v) => v.queue_status === 'waiting') || null
 
@@ -281,22 +277,17 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
           </p>
         </div>
 
-        {waitingVisit && canComplete ? (
-          <button
-            type="button"
-            onClick={() => markVisitDone(waitingVisit.visit_id)}
-            className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2 text-sm font-bold text-white shadow-sm transition hover:bg-emerald-700"
-          >
-            <CheckCircle2 className="h-4 w-4" /> Mark as Done
-          </button>
-        ) : nurseRole && waitingVisit ? (
-          <button
-            type="button"
-            onClick={() => onContinueVisit(waitingVisit)}
-            className="btn-dark py-2"
-          >
-            <Thermometer className="h-4 w-4" /> Record vitals
-          </button>
+        {/* NURSE: Vitals only — never shows "+ New visit" */}
+        {nurseRole ? (
+          waitingVisit ? (
+            <button
+              type="button"
+              onClick={() => onContinueVisit(waitingVisit)}
+              className="btn-dark py-2"
+            >
+              <Thermometer className="h-4 w-4" /> Record vitals
+            </button>
+          ) : null
         ) : (
           doctorRole && (
             <button onClick={onAddVisit} className="btn-dark py-2">
@@ -354,13 +345,22 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                         Patient is currently waiting in the clinical queue.
                       </span>
                       <div className="flex items-center gap-2">
-                        {(doctorRole || nurseRole) && (
+                        {nurseRole && (
                           <button
                             type="button"
                             onClick={() => onContinueVisit(v)}
                             className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
                           >
-                            <Stethoscope className="h-3.5 w-3.5" /> {doctorRole ? 'Document visit' : 'Record vitals'}
+                            <Thermometer className="h-3.5 w-3.5" /> Record vitals
+                          </button>
+                        )}
+                        {doctorRole && (
+                          <button
+                            type="button"
+                            onClick={() => onContinueVisit(v)}
+                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
+                          >
+                            <Stethoscope className="h-3.5 w-3.5" /> Document visit
                           </button>
                         )}
                         {canComplete && (
