@@ -18,6 +18,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
 
   const [f, setF] = useState({
     purpose_of_visit: VISIT_PURPOSES[1],
+    chief_complaint: '',
     diagnosis: '',
     clinical_notes: '',
     prescription_notes: '',
@@ -72,19 +73,21 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
     }))
   }, [f.supply_id, supplies, eligibleBatches])
 
-  if (!patient) return null
-  if (nurseRole) return null
+  if (!patient || nurseRole) return null
 
   const selectedBatch = eligibleBatches.find((b) => b.batch_id === f.batch_id) || null
   const existingVitals = visit?.vitals_json || {}
-
   const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
 
   const save = (e) => {
     e.preventDefault()
     setErrorMsg('')
-
     if (!doctorRole) return
+
+    if (!f.clinical_notes.trim() || !f.diagnosis.trim()) {
+      setErrorMsg('Please enter both consultation notes and diagnosis before saving.')
+      return
+    }
 
     const qty = Number(f.quantity_dispensed)
     if (f.supply_id && qty > 0) {
@@ -117,34 +120,33 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
       purpose_of_visit: f.purpose_of_visit,
       chief_complaint: f.chief_complaint,
       vitals_json: existingVitals,
-      clinical_notes: f.clinical_notes,
-      diagnosis: f.diagnosis,
-      prescription_notes: f.prescription_notes,
+      clinical_notes: f.clinical_notes.trim(),
+      diagnosis: f.diagnosis.trim(),
+      prescription_notes: f.prescription_notes.trim(),
       dispensed_medicines: formattedMeds,
     }
 
+    // Keep queue_status as 'waiting' so Doctor reviews and clicks "Mark as Done" afterwards
     if (visit?.visit_id) {
-      updateVisit(visit.visit_id, payload, true)
+      updateVisit(visit.visit_id, payload, false)
     } else {
-      addVisit(patient.patient_id, payload)
+      addVisit(patient.patient_id, payload, false)
     }
 
     onClose()
   }
 
   return (
-    <Modal open onClose={onClose} width="max-w-xl" label="Document visit">
+    <Modal open onClose={onClose} width="max-w-xl" label="Record consultation">
       <form onSubmit={save}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
           {user?.role}
         </p>
         <h2 className="mt-1 text-xl font-extrabold">
-          {visit?.visit_id
-            ? `Document queued visit · ${patient.first_name} ${patient.last_name}`
-            : `New visit · ${patient.first_name} ${patient.last_name}`}
+          Record consultation · {patient.first_name} {patient.last_name}
         </h2>
         <p className="text-sm text-slate-500">
-          Appended to {patient.patient_id}’s continuous history.
+          Save consultation, diagnosis, and prescription notes to {patient.patient_id}, then mark the visit as done.
         </p>
 
         {errorMsg && (
@@ -179,21 +181,25 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
           </div>
 
           <div className="sm:col-span-2">
-            <label className="label">Clinical notes</label>
+            <label className="label">Consultation / clinical notes *</label>
             <textarea
               rows={2}
               className="input"
+              placeholder="Assessment, findings, and consultation notes..."
               value={f.clinical_notes}
               onChange={set('clinical_notes')}
+              required
             />
           </div>
 
           <div className="sm:col-span-2">
-            <label className="label">Diagnosis</label>
+            <label className="label">Diagnosis *</label>
             <input
               className="input"
+              placeholder="Primary diagnosis..."
               value={f.diagnosis}
               onChange={set('diagnosis')}
+              required
             />
           </div>
 
@@ -202,13 +208,14 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
             <textarea
               rows={2}
               className="input"
+              placeholder="Prescribed medications, dosage, and instructions..."
               value={f.prescription_notes}
               onChange={set('prescription_notes')}
             />
           </div>
 
           <div className="sm:col-span-2 mt-1 border-t border-slate-200 pt-3">
-            <span className="label mb-2 block">Dispensed medicine</span>
+            <span className="label mb-2 block">Dispensed medicine (optional)</span>
 
             <div className="grid gap-2.5 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
               <div>
@@ -291,7 +298,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
             Cancel
           </button>
           <button type="submit" className="btn-dark py-2">
-            Save visit
+            Save consultation
           </button>
         </div>
       </form>
