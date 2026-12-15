@@ -3,8 +3,8 @@ import Modal from './Modal.jsx'
 import { VISIT_PURPOSES } from '../data/fixtures.js'
 import { isDoctor, isExpired, isNurse, todayISO, useWorkspace } from '../lib/workspace.jsx'
 
-export default function VisitDialog({ patient, visit = null, onClose }) {
-  const { addVisit, updateVisit, supplies, batches, user } = useWorkspace()
+export default function VisitDialog({ patient, onClose }) {
+  const { addVisit, supplies, batches, user } = useWorkspace()
 
   const doctorRole = isDoctor(user)
   const nurseRole = isNurse(user)
@@ -32,14 +32,13 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
 
   useEffect(() => {
     if (!patient) return
-    const v = visit || {}
     const firstSupply = availableSupplies[0]
     setF({
-      purpose_of_visit: v.purpose_of_visit || VISIT_PURPOSES[1],
-      chief_complaint: v.chief_complaint || '',
-      diagnosis: v.diagnosis || '',
-      clinical_notes: v.clinical_notes || '',
-      prescription_notes: v.prescription_notes || '',
+      purpose_of_visit: VISIT_PURPOSES[1],
+      chief_complaint: '',
+      diagnosis: '',
+      clinical_notes: '',
+      prescription_notes: '',
       supply_id: firstSupply?.supply_id || '',
       batch_id: '',
       form: firstSupply?.dosage_form || '',
@@ -47,7 +46,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
       quantity_dispensed: '',
     })
     setErrorMsg('')
-  }, [patient, visit, availableSupplies])
+  }, [patient, availableSupplies])
 
   const eligibleBatches = useMemo(() => {
     if (!f.supply_id) return []
@@ -76,18 +75,12 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
   if (!patient || nurseRole) return null
 
   const selectedBatch = eligibleBatches.find((b) => b.batch_id === f.batch_id) || null
-  const existingVitals = visit?.vitals_json || {}
   const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
 
   const save = (e) => {
     e.preventDefault()
     setErrorMsg('')
     if (!doctorRole) return
-
-    if (!f.clinical_notes.trim() || !f.diagnosis.trim()) {
-      setErrorMsg('Please enter both consultation notes and diagnosis before saving.')
-      return
-    }
 
     const qty = Number(f.quantity_dispensed)
     if (f.supply_id && qty > 0) {
@@ -116,37 +109,34 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
           ]
         : []
 
-    const payload = {
-      purpose_of_visit: f.purpose_of_visit,
-      chief_complaint: f.chief_complaint,
-      vitals_json: existingVitals,
-      clinical_notes: f.clinical_notes.trim(),
-      diagnosis: f.diagnosis.trim(),
-      prescription_notes: f.prescription_notes.trim(),
-      dispensed_medicines: formattedMeds,
-    }
-
-    // Keep queue_status as 'waiting' so Doctor reviews and clicks "Mark as Done" afterwards
-    if (visit?.visit_id) {
-      updateVisit(visit.visit_id, payload, false)
-    } else {
-      addVisit(patient.patient_id, payload, false)
-    }
+    addVisit(
+      patient.patient_id,
+      {
+        purpose_of_visit: f.purpose_of_visit,
+        chief_complaint: f.chief_complaint,
+        vitals_json: {},
+        clinical_notes: f.clinical_notes.trim(),
+        diagnosis: f.diagnosis.trim(),
+        prescription_notes: f.prescription_notes.trim(),
+        dispensed_medicines: formattedMeds,
+      },
+      true
+    )
 
     onClose()
   }
 
   return (
-    <Modal open onClose={onClose} width="max-w-xl" label="Record consultation">
+    <Modal open onClose={onClose} width="max-w-xl" label="New visit">
       <form onSubmit={save}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
           {user?.role}
         </p>
         <h2 className="mt-1 text-xl font-extrabold">
-          Record consultation · {patient.first_name} {patient.last_name}
+          New visit · {patient.first_name} {patient.last_name}
         </h2>
         <p className="text-sm text-slate-500">
-          Save consultation, diagnosis, and prescription notes to {patient.patient_id}, then mark the visit as done.
+          Appended to {patient.patient_id}’s continuous history.
         </p>
 
         {errorMsg && (
@@ -181,25 +171,21 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
           </div>
 
           <div className="sm:col-span-2">
-            <label className="label">Consultation / clinical notes *</label>
+            <label className="label">Clinical notes</label>
             <textarea
               rows={2}
               className="input"
-              placeholder="Assessment, findings, and consultation notes..."
               value={f.clinical_notes}
               onChange={set('clinical_notes')}
-              required
             />
           </div>
 
           <div className="sm:col-span-2">
-            <label className="label">Diagnosis *</label>
+            <label className="label">Diagnosis</label>
             <input
               className="input"
-              placeholder="Primary diagnosis..."
               value={f.diagnosis}
               onChange={set('diagnosis')}
-              required
             />
           </div>
 
@@ -208,14 +194,13 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
             <textarea
               rows={2}
               className="input"
-              placeholder="Prescribed medications, dosage, and instructions..."
               value={f.prescription_notes}
               onChange={set('prescription_notes')}
             />
           </div>
 
           <div className="sm:col-span-2 mt-1 border-t border-slate-200 pt-3">
-            <span className="label mb-2 block">Dispensed medicine (optional)</span>
+            <span className="label mb-2 block">Dispensed medicine</span>
 
             <div className="grid gap-2.5 rounded-lg border border-slate-200 p-3 sm:grid-cols-2">
               <div>
@@ -298,7 +283,7 @@ export default function VisitDialog({ patient, visit = null, onClose }) {
             Cancel
           </button>
           <button type="submit" className="btn-dark py-2">
-            Save consultation
+            Save visit
           </button>
         </div>
       </form>
