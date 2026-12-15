@@ -1,6 +1,17 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowUpRight, CheckCircle2, ClipboardList, Clock, EyeOff, Pill, Plus, Search, Thermometer, Users } from 'lucide-react'
+import {
+  ArrowUpRight,
+  CheckCircle2,
+  ClipboardList,
+  Clock,
+  EyeOff,
+  Pill,
+  Plus,
+  Search,
+  Thermometer,
+  Users,
+} from 'lucide-react'
 import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
 import VisitDialog from '../components/VisitDialog.jsx'
 import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
@@ -14,7 +25,9 @@ export default function Patients() {
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
   const [visitFor, setVisitFor] = useState(null)
 
-  useEffect(() => { if (params.get('register')) setParams({}, { replace: true }) }, []) // eslint-disable-line
+  useEffect(() => {
+    if (params.get('register')) setParams({}, { replace: true })
+  }, []) // eslint-disable-line
 
   const visitCount = useMemo(
     () => visits.reduce((m, v) => m.set(v.patient_id, (m.get(v.patient_id) || 0) + 1), new Map()),
@@ -48,16 +61,15 @@ export default function Patients() {
   const selected = patients.find((p) => p.patient_id === selectedId)
   const doctorRole = isDoctor(user) && !isNurse(user)
 
-  const handleCompletePatientQueue = (patientId) => {
+  const handleMarkPatientDone = (patientId) => {
     if (!doctorRole) return
     if (typeof markPatientQueueDone === 'function') {
       markPatientQueueDone(patientId)
       return
     }
-    const waitingVisits = visits.filter(
-      (v) => v.patient_id === patientId && v.queue_status === 'waiting'
-    )
-    waitingVisits.forEach((v) => markVisitDone?.(v.visit_id))
+    visits
+      .filter((v) => v.patient_id === patientId && v.queue_status === 'waiting')
+      .forEach((v) => markVisitDone?.(v.visit_id))
   }
 
   return (
@@ -82,14 +94,18 @@ export default function Patients() {
           <button
             type="button"
             onClick={() => setQueueOnly(false)}
-            className={`rounded-lg px-3 py-1.5 transition ${!queueOnly ? 'bg-indigo-deep text-white' : 'text-slate-500 hover:text-ink'}`}
+            className={`rounded-lg px-3 py-1.5 transition ${
+              !queueOnly ? 'bg-indigo-deep text-white' : 'text-slate-500 hover:text-ink'
+            }`}
           >
             All ({patients.length})
           </button>
           <button
             type="button"
             onClick={() => setQueueOnly(true)}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${queueOnly ? 'bg-indigo-deep text-white' : 'text-slate-500 hover:text-ink'}`}
+            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+              queueOnly ? 'bg-indigo-deep text-white' : 'text-slate-500 hover:text-ink'
+            }`}
           >
             <Clock className="h-3.5 w-3.5" /> In Queue ({queuedPatientIds.size})
           </button>
@@ -130,7 +146,9 @@ export default function Patients() {
                 <li key={p.patient_id}>
                   <button
                     onClick={() => setSelectedId(p.patient_id)}
-                    className={`flex w-full items-center gap-3 px-5 py-3.5 text-left transition hover:bg-indigo-50/50 ${selectedId === p.patient_id ? 'bg-indigo-50' : ''}`}
+                    className={`flex w-full items-center gap-3 px-5 py-3.5 text-left transition hover:bg-indigo-50/50 ${
+                      selectedId === p.patient_id ? 'bg-indigo-50' : ''
+                    }`}
                   >
                     <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-50 text-xs font-bold text-rose-400">
                       {initials(`${p.first_name} ${p.last_name}`)}
@@ -163,7 +181,7 @@ export default function Patients() {
           <PatientChart
             patient={selected}
             onAddVisit={() => doctorRole && setVisitFor(selected)}
-            onMarkDone={() => handleCompletePatientQueue(selected.patient_id)}
+            onMarkDone={() => handleMarkPatientDone(selected.patient_id)}
           />
         ) : (
           <section className="grid place-items-center rounded-2xl bg-sky-50 p-10 text-center">
@@ -183,11 +201,13 @@ export default function Patients() {
       <RegisterPatientDialog
         open={registerOpen}
         onClose={() => setRegisterOpen(false)}
-        onDone={(id) => { setRegisterOpen(false); setSelectedId(id); setQ('') }}
+        onDone={(id) => {
+          setRegisterOpen(false)
+          setSelectedId(id)
+          setQ('')
+        }}
       />
-      {doctorRole && (
-        <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />
-      )}
+      {doctorRole && <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />}
     </div>
   )
 }
@@ -242,7 +262,8 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
             </span>
           </p>
           <p className="mt-1 text-xs text-slate-500">
-            {patient.gender} · {age} yrs · DOB {fmtDate(patient.dob)} · {patient.address} · {patient.contact_number || 'No contact recorded'}
+            {patient.gender} · {age} yrs · DOB {fmtDate(patient.dob)} · {patient.address} ·{' '}
+            {patient.contact_number || 'No contact recorded'}
           </p>
         </div>
 
@@ -388,7 +409,9 @@ function DispensedItem({ d, supplies, batches }) {
         {b.batch_number && (
           <>
             <dt className="font-semibold text-emerald-700">Batch</dt>
-            <dd>{b.batch_number} {b.expiration_date ? `(Exp ${b.expiration_date})` : ''}</dd>
+            <dd>
+              {b.batch_number} {b.expiration_date ? `(Exp ${b.expiration_date})` : ''}
+            </dd>
           </>
         )}
         <dt className="font-semibold text-emerald-700">Type / form</dt>
