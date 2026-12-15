@@ -6,13 +6,14 @@ import VisitDialog from '../components/VisitDialog.jsx'
 import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
 
 export default function Patients() {
-  const { patients, visits, can, markPatientQueueDone, user } = useWorkspace()
+  const { patients, visits, can, markVisitDone, user } = useWorkspace()
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState('')
   const [queueOnly, setQueueOnly] = useState(false)
   const [selectedId, setSelectedId] = useState(null)
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
   const [visitFor, setVisitFor] = useState(null)
+  const [continuingVisit, setContinuingVisit] = useState(null)
 
   useEffect(() => { if (params.get('register')) setParams({}, { replace: true }) }, []) // eslint-disable-line
 
@@ -47,6 +48,24 @@ export default function Patients() {
 
   const selected = patients.find((p) => p.patient_id === selectedId)
   const doctorRole = isDoctor(user) && !isNurse(user)
+
+  const openNewVisit = (patient) => {
+    if (!doctorRole) return
+    setContinuingVisit(null)
+    setVisitFor(patient)
+  }
+
+  const closeVisitDialog = () => {
+    setVisitFor(null)
+    setContinuingVisit(null)
+  }
+
+  const handleCompletePatientQueue = (patientId) => {
+    const waitingVisits = visits.filter(
+      (v) => v.patient_id === patientId && v.queue_status === 'waiting'
+    )
+    waitingVisits.forEach((v) => markVisitDone(v.visit_id))
+  }
 
   return (
     <div className="rise">
@@ -150,8 +169,8 @@ export default function Patients() {
         {selected ? (
           <PatientChart
             patient={selected}
-            onAddVisit={() => doctorRole && setVisitFor(selected)}
-            onMarkDone={() => markPatientQueueDone(selected.patient_id)}
+            onAddVisit={() => openNewVisit(selected)}
+            onMarkDone={() => handleCompletePatientQueue(selected.patient_id)}
           />
         ) : (
           <section className="grid place-items-center rounded-2xl bg-sky-50 p-10 text-center">
@@ -174,7 +193,7 @@ export default function Patients() {
         onDone={(id) => { setRegisterOpen(false); setSelectedId(id); setQ('') }}
       />
       {doctorRole && (
-        <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />
+        <VisitDialog patient={visitFor} visit={continuingVisit} onClose={closeVisitDialog} />
       )}
     </div>
   )
@@ -234,6 +253,7 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
           </p>
         </div>
 
+        {/* Replaces "Continue queued visit" with "Mark as Done" when queued, and removes patient from queue */}
         {doctorRole && (
           <div className="flex flex-wrap items-center gap-2">
             {hasWaitingVisit ? (
