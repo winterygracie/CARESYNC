@@ -14,6 +14,7 @@ import {
 } from 'lucide-react'
 import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
 import VisitDialog from '../components/VisitDialog.jsx'
+import VitalsDialog from '../components/VitalsDialog.jsx'
 import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
 
 const fmtLongDate = (iso) =>
@@ -33,6 +34,7 @@ export default function Patients() {
   const [selectedId, setSelectedId] = useState(null)
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
   const [visitFor, setVisitFor] = useState(null)
+  const [vitalsFor, setVitalsFor] = useState(null)
 
   useEffect(() => {
     if (params.get('register')) setParams({}, { replace: true })
@@ -69,6 +71,7 @@ export default function Patients() {
 
   const selected = patients.find((p) => p.patient_id === selectedId)
   const doctorRole = isDoctor(user) && !isNurse(user)
+  const nurseRole = isNurse(user) && !isDoctor(user)
 
   const handleMarkPatientDone = (patientId) => {
     if (!doctorRole) return
@@ -190,6 +193,7 @@ export default function Patients() {
           <PatientChart
             patient={selected}
             onAddVisit={() => doctorRole && setVisitFor(selected)}
+            onAddVitals={() => nurseRole && setVitalsFor(selected)}
             onMarkDone={() => handleMarkPatientDone(selected.patient_id)}
           />
         ) : (
@@ -217,6 +221,7 @@ export default function Patients() {
         }}
       />
       {doctorRole && <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />}
+      {nurseRole && <VitalsDialog patient={vitalsFor} onClose={() => setVitalsFor(null)} />}
     </div>
   )
 }
@@ -240,13 +245,14 @@ function QueueBadge({ status }) {
   )
 }
 
-function PatientChart({ patient, onAddVisit, onMarkDone }) {
+function PatientChart({ patient, onAddVisit, onAddVitals, onMarkDone }) {
   const { visits, dispensing, supplies, batches, user } = useWorkspace()
   const history = visits
     .filter((v) => v.patient_id === patient.patient_id)
     .sort((a, b) => b.visit_date.localeCompare(a.visit_date))
   const meds = dispensing.filter((d) => d.patient_id === patient.patient_id)
   const doctorRole = isDoctor(user) && !isNurse(user)
+  const nurseRole = isNurse(user) && !isDoctor(user)
   const canViewHistory = doctorRole
   const age = patient.dob ? Math.floor((Date.now() - new Date(patient.dob).getTime()) / 3.15576e10) : null
 
@@ -256,7 +262,6 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
 
   return (
     <section className="card rise overflow-hidden border border-indigo-100 shadow-md">
-      {/* Top Clinical Chart Banner */}
       <div className="border-b border-slate-200/80 bg-gradient-to-r from-indigo-50/90 via-white to-sky-50/70 px-7 pt-6 pb-6">
         <div className="flex items-center justify-between gap-2 border-b border-indigo-100/80 pb-4">
           <span className="tracked text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
@@ -306,6 +311,18 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
               )}
             </div>
           )}
+
+          {nurseRole && (
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={onAddVitals}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-5 py-3 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
+              >
+                <Thermometer className="h-4 w-4" /> {hasWaitingVisit ? 'Update vitals' : 'Add vitals'}
+              </button>
+            </div>
+          )}
         </div>
 
         {/* CareSync-styled Patient Details Card */}
@@ -340,7 +357,7 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
         </div>
 
         {/* Latest Recorded Vitals Strip */}
-        {canViewHistory && latestWithVitals && (
+        {latestWithVitals && (
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-rose-100 bg-rose-50/50 px-4 py-2.5 text-xs">
             <span className="mr-1 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
               <Thermometer className="h-3.5 w-3.5" /> Latest Vitals ({fmtDate(latestWithVitals.visit_date)}):
@@ -408,18 +425,18 @@ function PatientChart({ patient, onAddVisit, onMarkDone }) {
                     </div>
                   )}
 
+                  {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
+                    <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
+                      <Thermometer className="h-4 w-4 text-rose-400" />
+                      {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
+                      {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
+                      {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
+                      {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
+                    </div>
+                  )}
+
                   {canViewHistory && (
                     <>
-                      {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
-                        <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
-                          <Thermometer className="h-4 w-4 text-rose-400" />
-                          {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
-                          {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
-                          {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
-                          {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
-                        </div>
-                      )}
-
                       <div className="mt-3.5 space-y-1.5 text-sm text-slate-700">
                         {v.chief_complaint && (
                           <p>
