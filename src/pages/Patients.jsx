@@ -377,12 +377,17 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                   )}
 
                   {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
-                    <div className="mt-3 flex flex-wrap gap-2 text-[11px]">
+                    <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
                       <Thermometer className="h-4 w-4 text-rose-400" />
                       {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
                       {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
                       {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
                       {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
+                      {v.vitals_recorded_by && (
+                        <span className="text-[10px] text-slate-400">
+                          · Vitals by {userName(v.vitals_recorded_by)}
+                        </span>
+                      )}
                     </div>
                   )}
 
