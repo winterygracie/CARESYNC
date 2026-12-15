@@ -255,6 +255,67 @@ export function WorkspaceProvider({ children }) {
     return updated
   }
 
+  // Quick queue / triage intake action for BHW
+  const enqueuePatient = (patient_id, data = {}) => {
+    if (!isBhw(user) || isNurse(user) || isDoctor(user)) return null
+    const existingWaiting = visits.find(
+      (v) => v.patient_id === patient_id && v.queue_status === 'waiting'
+    )
+    if (existingWaiting) {
+      const updated = {
+        ...existingWaiting,
+        purpose_of_visit: data?.purpose_of_visit || existingWaiting.purpose_of_visit || 'General consultation',
+        priority: data?.priority || existingWaiting.priority || 'routine',
+        chief_complaint: data?.chief_complaint?.trim() || existingWaiting.chief_complaint,
+        sync_status: status(),
+      }
+      setVisits((prev) => prev.map((v) => (v.visit_id === existingWaiting.visit_id ? updated : v)))
+      return updated
+    }
+
+    seq.current.visit += 1
+    const now = new Date().toISOString()
+    const visit = {
+      visit_id: `VIS-${String(seq.current.visit).padStart(4, '0')}`,
+      client_uuid: uuid(),
+      patient_id,
+      attending_staff_id: user?.id,
+      visit_date: todayISO(),
+      queued_at: now,
+      purpose_of_visit: data?.purpose_of_visit || 'General consultation',
+      priority: data?.priority || 'routine',
+      vitals_json: data?.vitals_json || {},
+      chief_complaint: (data?.chief_complaint || '').trim(),
+      diagnosis: '',
+      clinical_notes: '',
+      prescription_notes: '',
+      queue_status: 'waiting',
+      sync_status: status(),
+    }
+    setVisits((prev) => [visit, ...prev])
+    setPatients((prev) =>
+      prev.map((p) =>
+        p.patient_id === patient_id
+          ? {
+              ...p,
+              patient_type: 'returning',
+              updated_at: now,
+              sync_status: p.sync_status === 'pending' ? 'pending' : status(),
+            }
+          : p
+      )
+    )
+    if (!isOnline) log('pending', `Queued ${patient_id} offline (${visit.purpose_of_visit})`)
+    return visit
+  }
+
+  const removeFromQueue = (patient_id) => {
+    if (!isBhw(user) || isNurse(user) || isDoctor(user)) return
+    setVisits((prev) =>
+      prev.filter((v) => !(v.patient_id === patient_id && v.queue_status === 'waiting'))
+    )
+  }
+
   const dispense = useCallback(({
     supply_id,
     batch_id = null,
@@ -389,7 +450,9 @@ export function WorkspaceProvider({ children }) {
       patient_id,
       attending_staff_id: user?.id,
       visit_date: todayISO(),
+      queued_at: now,
       purpose_of_visit: data?.purpose_of_visit || 'General consultation',
+      priority: 'routine',
       vitals_json: nextVitals,
       chief_complaint: (data?.chief_complaint || '').trim(),
       diagnosis: '',
@@ -463,7 +526,9 @@ export function WorkspaceProvider({ children }) {
       patient_id,
       attending_staff_id: user?.id,
       visit_date: todayISO(),
+      queued_at: now,
       purpose_of_visit: data?.purpose_of_visit || '',
+      priority: data?.priority || 'routine',
       vitals_json: data?.vitals_json || {},
       chief_complaint: data?.chief_complaint || '',
       diagnosis: isDoctor(user) ? (data?.diagnosis || '') : '',
@@ -636,7 +701,7 @@ export function WorkspaceProvider({ children }) {
   const value = {
     user, signIn, signOut, can, canAccessDashboard, canAccessPatients, canAccessInventory, canAccessSync,
     patients, visits, batches, dispensing, adjustments, supplies, users: USERS,
-    registerPatient, updatePatient, recordVitals, addVisit, updateVisit, markVisitDone, markPatientQueueDone, receiveBatch, dispense, adjustStock,
+    registerPatient, updatePatient, enqueuePatient, removeFromQueue, recordVitals, addVisit, updateVisit, markVisitDone, markPatientQueueDone, receiveBatch, dispense, adjustStock,
     isOnline, simulateOffline, setSimulateOffline, syncing, pendingCount, lastSync, syncLog, runSync,
   }
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>
