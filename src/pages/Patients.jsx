@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router-dom'
-import { ArrowUpRight, CheckCircle2, ClipboardList, Clock, EyeOff, Pill, Plus, Search, Stethoscope, Thermometer, Users } from 'lucide-react'
+import { ArrowUpRight, CheckCircle2, ClipboardList, Clock, EyeOff, Pill, Plus, Search, Thermometer, Users } from 'lucide-react'
 import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
 import VisitDialog from '../components/VisitDialog.jsx'
 import { fmtDate, initials, isDoctor, isNurse, userName, useWorkspace } from '../lib/workspace.jsx'
@@ -47,11 +47,6 @@ export default function Patients() {
   }, [patients, q, queueOnly, queuedPatientIds])
 
   const selected = patients.find((p) => p.patient_id === selectedId)
-  const activeWaitingVisit = useMemo(
-    () => (selected ? visits.find((v) => v.patient_id === selected.patient_id && v.queue_status === 'waiting') : null),
-    [selected, visits],
-  )
-
   const doctorRole = isDoctor(user) && !isNurse(user)
 
   const openNewVisit = (patient) => {
@@ -60,15 +55,16 @@ export default function Patients() {
     setVisitFor(patient)
   }
 
-  const openExistingVisit = (patient, visit) => {
-    if (!doctorRole) return
-    setContinuingVisit(visit)
-    setVisitFor(patient)
-  }
-
   const closeVisitDialog = () => {
     setVisitFor(null)
     setContinuingVisit(null)
+  }
+
+  const handleCompletePatientQueue = (patientId) => {
+    const waitingVisits = visits.filter(
+      (v) => v.patient_id === patientId && v.queue_status === 'waiting'
+    )
+    waitingVisits.forEach((v) => markVisitDone(v.visit_id))
   }
 
   return (
@@ -107,25 +103,6 @@ export default function Patients() {
         </div>
 
         <div className="ml-auto flex flex-wrap items-center gap-2">
-          {doctorRole && can('visits.complete') && (
-            <button
-              type="button"
-              disabled={!activeWaitingVisit}
-              onClick={() => activeWaitingVisit && markVisitDone(activeWaitingVisit.visit_id)}
-              title={
-                activeWaitingVisit
-                  ? `Mark ${selected.first_name} ${selected.last_name}'s visit as done`
-                  : 'Select a queued patient to mark as done'
-              }
-              className={`inline-flex items-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold transition ${
-                activeWaitingVisit
-                  ? 'bg-emerald-600 text-white shadow-md shadow-emerald-900/20 hover:bg-emerald-700'
-                  : 'cursor-not-allowed bg-slate-100 text-slate-400'
-              }`}
-            >
-              <CheckCircle2 className="h-4 w-4" /> Mark as Done
-            </button>
-          )}
           {can('patients.register') && (
             <button
               type="button"
@@ -193,7 +170,7 @@ export default function Patients() {
           <PatientChart
             patient={selected}
             onAddVisit={() => openNewVisit(selected)}
-            onContinueVisit={(visit) => openExistingVisit(selected, visit)}
+            onMarkDone={() => handleCompletePatientQueue(selected.patient_id)}
           />
         ) : (
           <section className="grid place-items-center rounded-2xl bg-sky-50 p-10 text-center">
@@ -241,18 +218,18 @@ function QueueBadge({ status }) {
   )
 }
 
-function PatientChart({ patient, onAddVisit, onContinueVisit }) {
-  const { visits, dispensing, supplies, batches, can, markVisitDone, user } = useWorkspace()
+function PatientChart({ patient, onAddVisit, onMarkDone }) {
+  const { visits, dispensing, supplies, batches, user } = useWorkspace()
   const history = visits
     .filter((v) => v.patient_id === patient.patient_id)
     .sort((a, b) => b.visit_date.localeCompare(a.visit_date))
   const meds = dispensing.filter((d) => d.patient_id === patient.patient_id)
   const doctorRole = isDoctor(user) && !isNurse(user)
   const canViewHistory = doctorRole
-  const canComplete = doctorRole && can('visits.complete')
   const age = Math.floor((Date.now() - new Date(patient.dob)) / 3.15576e10)
 
   const isReturning = history.length >= 1
+  const hasWaitingVisit = history.some((v) => v.queue_status === 'waiting')
 
   return (
     <section className="card rise overflow-hidden">
@@ -276,11 +253,23 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
           </p>
         </div>
 
-        {/* Doctor only: may create or document visits in patient chart */}
+        {/* Replaces "Continue queued visit" with "Mark as Done" when queued, and removes patient from queue */}
         {doctorRole && (
-          <button onClick={onAddVisit} className="btn-dark py-2">
-            <Plus className="h-4 w-4" /> New visit
-          </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {hasWaitingVisit ? (
+              <button
+                type="button"
+                onClick={onMarkDone}
+                className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-700"
+              >
+                <CheckCircle2 className="h-4 w-4" /> Mark as Done
+              </button>
+            ) : (
+              <button type="button" onClick={onAddVisit} className="btn-dark py-2">
+                <Plus className="h-4 w-4" /> New visit
+              </button>
+            )}
+          </div>
         )}
       </div>
 
@@ -326,29 +315,11 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                     </span>
                   </div>
 
-                  {isWaiting && doctorRole && (
-                    <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-white px-3 py-2">
+                  {isWaiting && (
+                    <div className="mt-3 rounded-lg border border-sky-200 bg-white px-3 py-2">
                       <span className="text-xs font-medium text-slate-600">
                         Patient is currently waiting in the clinical queue.
                       </span>
-                      <div className="flex items-center gap-2">
-                        <button
-                          type="button"
-                          onClick={() => onContinueVisit(v)}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
-                        >
-                          <Stethoscope className="h-3.5 w-3.5" /> Document visit
-                        </button>
-                        {canComplete && (
-                          <button
-                            type="button"
-                            onClick={() => markVisitDone(v.visit_id)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-emerald-600 px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:bg-emerald-700"
-                          >
-                            <CheckCircle2 className="h-3.5 w-3.5" /> Mark as Done
-                          </button>
-                        )}
-                      </div>
                     </div>
                   )}
 
