@@ -143,9 +143,9 @@ export function WorkspaceProvider({ children }) {
 
   const can = useCallback((perm) => {
     if (!user) return false
-    // Nurse: can record vitals only; cannot create, document, or complete visits
+    // Nurse: strictly vitals only—cannot create visits, view full clinical history, or complete visits
     if (isNurse(user)) {
-      return perm === 'visits.vitals'
+      return perm === 'visits.vitals' || perm === 'patients.read'
     }
     if (isController(user)) {
       return SYNC_PERM.test(perm)
@@ -159,14 +159,14 @@ export function WorkspaceProvider({ children }) {
     }
     if (isDoctor(user)) {
       if (perm === 'visits.vitals') return false
-      if (['patients.history', 'visits.clinical', 'visits.complete'].includes(perm)) return true
+      if (['patients.read', 'patients.history', 'visits.clinical', 'visits.complete'].includes(perm)) return true
     }
     const rolePerms = PERMISSIONS[user.role]
     if (Array.isArray(rolePerms)) {
       return rolePerms.includes(perm)
     }
     if (isBhw(user)) {
-      return PATIENT_PERM.test(perm)
+      return PATIENT_PERM.test(perm) && perm !== 'visits.clinical'
     }
     return false
   }, [user])
@@ -312,7 +312,7 @@ export function WorkspaceProvider({ children }) {
     const target = visits.find((v) => v.visit_id === visit_id)
     if (!target) return null
 
-    // Nurse: strictly update vitals_json only on the existing queued visit
+    // Nurse: strictly update vitals_json on the existing queued visit and keep queue_status 'waiting' for the Doctor
     if (isNurse(user)) {
       const updatedVitals = {
         ...target,
@@ -320,17 +320,23 @@ export function WorkspaceProvider({ children }) {
           ...(target.vitals_json || {}),
           ...(data?.vitals_json || {}),
         },
+        vitals_recorded_by: user?.id,
+        queue_status: 'waiting',
         sync_status: status(),
       }
       setVisits((prev) => prev.map((v) => (v.visit_id === visit_id ? updatedVitals : v)))
       return updatedVitals
     }
 
+    // Doctor: preserve Nurse's recorded vitals_json while saving clinical notes, diagnosis, prescription & dispensing
     const updated = {
       ...target,
       attending_staff_id: isDoctor(user) ? user?.id : target.attending_staff_id,
       purpose_of_visit: data?.purpose_of_visit ?? target.purpose_of_visit,
-      vitals_json: target.vitals_json || {},
+      vitals_json: {
+        ...(target.vitals_json || {}),
+        ...(data?.vitals_json || {}),
+      },
       chief_complaint: data?.chief_complaint ?? target.chief_complaint,
       diagnosis: isDoctor(user) ? (data?.diagnosis ?? target.diagnosis) : target.diagnosis,
       clinical_notes: isDoctor(user) ? (data?.clinical_notes ?? target.clinical_notes) : target.clinical_notes,
@@ -346,7 +352,7 @@ export function WorkspaceProvider({ children }) {
   }
 
   const addVisit = (patient_id, data) => {
-    // Nurse cannot create new visits—vitals only onto existing BHW-logged visits
+    // Nurse CANNOT create new visits—vitals only onto existing BHW-logged visits
     if (isNurse(user)) return null
 
     // Prevent duplicate "waiting" visits for the same patient
