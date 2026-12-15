@@ -16,9 +16,9 @@ export const ROLES = {
 
 // What each role can do. Enforced in the UI now; mirrored by API middleware later.
 export const PERMISSIONS = {
-  [ROLES.DOCTOR]: ['patients.read', 'patients.history', 'visits.clinical'],
+  [ROLES.DOCTOR]: ['patients.read', 'patients.history', 'visits.clinical', 'visits.complete'],
   [ROLES.BARANGAY]: ['patients.read', 'patients.register', 'visits.intake'],
-  [ROLES.NURSE]: ['patients.read', 'patients.history', 'visits.vitals', 'visits.intake'],
+  [ROLES.NURSE]: ['patients.read', 'visits.vitals'],
   [ROLES.CLERK]: ['inventory.read', 'inventory.receive', 'inventory.dispense', 'inventory.adjust', 'patients.read'],
   [ROLES.CONTROLLER]: ['sync.monitor', 'patients.read', 'inventory.read'],
 }
@@ -28,7 +28,7 @@ export const DEMO_PASSWORD = 'CareSync2026!'
 export const USERS = [
   { id: 1, full_name: 'Dr. Liza Montero', email: 'doctor@caresync.ph', role: ROLES.DOCTOR, blurb: 'Consultations & diagnoses' },
   { id: 2, full_name: 'Grace Carmel', email: 'registration@caresync.ph', role: ROLES.BARANGAY, blurb: 'Check-in & patient IDs' },
-  { id: 3, full_name: 'Nurse Joy Abella', email: 'clinical@caresync.ph', role: ROLES.NURSE, blurb: 'Vitals & follow-up visits' },
+  { id: 3, full_name: 'Nurse Joy Abella', email: 'clinical@caresync.ph', role: ROLES.NURSE, blurb: 'Vitals & triage' },
   { id: 4, full_name: 'Remchon Cruz', email: 'clerk@caresync.ph', role: ROLES.CLERK, blurb: 'FEFO inventory & dispensing' },
   { id: 5, full_name: 'Arnel Tagupa', email: 'controller@caresync.ph', role: ROLES.CONTROLLER, blurb: 'Sync queues & audit status' },
 ]
@@ -69,9 +69,19 @@ export const PATIENTS = [
   P(10, 'Marvin', 'Sumalinog', '2019-09-30', 'Male', '09671234510'),
 ]
 
-const V = (visit_id, patient_id, staff, visit_date, purpose, vitals, chief_complaint, diagnosis, clinical_notes, prescription_notes) => ({
-  visit_id, patient_id, attending_staff_id: staff, visit_date, purpose_of_visit: purpose,
-  vitals_json: vitals, chief_complaint, diagnosis, clinical_notes, prescription_notes, sync_status: 'synced',
+const V = (visit_id, patient_id, staff, visit_date, purpose, vitals, chief_complaint, diagnosis, clinical_notes, prescription_notes, queue_status = 'done') => ({
+  visit_id,
+  patient_id,
+  attending_staff_id: staff,
+  visit_date,
+  purpose_of_visit: purpose,
+  vitals_json: vitals,
+  chief_complaint,
+  diagnosis,
+  clinical_notes,
+  prescription_notes,
+  queue_status,
+  sync_status: 'synced',
 })
 
 export const VISITS = [
