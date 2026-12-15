@@ -141,6 +141,24 @@ export function WorkspaceProvider({ children }) {
     return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down) }
   }, [])
 
+  // Sync queue & record changes across open staff tabs
+  useEffect(() => {
+    const onStorage = (e) => {
+      if (e.key !== STATE_KEY || !e.newValue) return
+      try {
+        const next = JSON.parse(e.newValue)
+        if (Array.isArray(next.patients)) setPatients(next.patients)
+        if (Array.isArray(next.visits)) setVisits(next.visits)
+        if (Array.isArray(next.batches)) setBatches(next.batches)
+        if (Array.isArray(next.dispensing)) setDispensing(next.dispensing)
+        if (Array.isArray(next.adjustments)) setAdjustments(next.adjustments)
+        if (Array.isArray(next.customSupplies)) setSupplies(mergeSupplies(SUPPLIES, next.customSupplies))
+      } catch {}
+    }
+    window.addEventListener('storage', onStorage)
+    return () => window.removeEventListener('storage', onStorage)
+  }, [])
+
   const can = useCallback((perm) => {
     if (!user) return false
     // Nurse: read-only patient view; cannot create/save visits or record on patient chart
