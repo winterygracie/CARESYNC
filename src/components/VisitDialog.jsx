@@ -120,14 +120,14 @@ export default function VisitDialog({ patient, onClose }) {
         prescription_notes: f.prescription_notes.trim(),
         dispensed_medicines: formattedMeds,
       },
-      true
+      false
     )
 
     onClose()
   }
 
   return (
-    <Modal open onClose={onClose} width="max-w-xl" label="New visit">
+    <Modal open onClose={onClose} width="max-w-xl" label="Document visit">
       <form onSubmit={save}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
           {user?.role}
@@ -136,7 +136,7 @@ export default function VisitDialog({ patient, onClose }) {
           New visit · {patient.first_name} {patient.last_name}
         </h2>
         <p className="text-sm text-slate-500">
-          Appended to {patient.patient_id}’s continuous history.
+          Appended to {patient.patient_id}’s continuous history. Click Mark as Done once finished to remove from queue.
         </p>
 
         {errorMsg && (
