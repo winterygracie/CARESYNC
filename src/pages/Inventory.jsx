@@ -6,7 +6,6 @@ import {
   ClipboardCheck,
   Clock,
   Layers,
-  Package,
   PackagePlus,
   Pill,
   Plus,
@@ -17,11 +16,8 @@ import {
 import Modal from '../components/Modal.jsx'
 import {
   fmtDate,
-  isBhw,
   isClerk,
-  isDoctor,
   isExpired,
-  isNurse,
   planFefo,
   todayISO,
   userName,
@@ -61,13 +57,12 @@ export default function Inventory() {
   const [dispenseForSupply, setDispenseForSupply] = useState(null)
   const [adjustForBatch, setAdjustForBatch] = useState(null)
 
+  // Administrative Clerk handles receiving, FEFO dispensing, and stock adjustments
   const clerkRole = isClerk(user)
-  const doctorRole = isDoctor(user) && !isNurse(user) && !isBhw(user)
   const canReceive = clerkRole
   const canAdjust = clerkRole
-  const canDispense = doctorRole || (!clerkRole && !isNurse(user) && !isBhw(user))
+  const canDispense = clerkRole
 
-  // Compute stock totals, nearest expiry, and pending sync per supply
   const supplySummaries = useMemo(() => {
     return supplies.map((s) => {
       const sBatches = batches.filter((b) => b.supply_id === s.supply_id)
@@ -158,7 +153,7 @@ export default function Inventory() {
             Inventory &amp; Dispensing
           </h1>
           <p className="mt-1 text-slate-500">
-            Track First-Expired, First-Out (FEFO) medicine batches, receive stock, and audit dispensing.
+            Track First-Expired, First-Out (FEFO) medicine batches, receive stock, and dispense medicines.
           </p>
         </div>
 
@@ -563,7 +558,7 @@ export default function Inventory() {
         />
       )}
 
-      {/* FEFO Dispense Modal */}
+      {/* FEFO Dispense Modal (Administrative Clerk) */}
       {canDispense && dispenseForSupply && (
         <DispenseFefoModal
           supply={dispenseForSupply}
@@ -635,7 +630,7 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
     <Modal open onClose={onClose} width="max-w-lg" label="Receive stock batch">
       <form onSubmit={submit}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          Inventory Clerk · Stock Intake
+          Administrative Clerk · Stock Intake
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">Receive Medicine Batch</h2>
         <p className="text-sm text-slate-500">
@@ -773,7 +768,7 @@ function DispenseFefoModal({ supply, batches, patients, onClose, onConfirm }) {
     <Modal open onClose={onClose} width="max-w-lg" label="Dispense medicine using FEFO">
       <form onSubmit={submit}>
         <p className="tracked text-[10px] font-bold uppercase text-emerald-600">
-          First-Expired, First-Out (FEFO) Allocation
+          Administrative Clerk · First-Expired, First-Out (FEFO)
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
           Dispense · {supply.item_name}
@@ -827,7 +822,6 @@ function DispenseFefoModal({ supply, batches, patients, onClose, onConfirm }) {
             />
           </div>
 
-          {/* FEFO Allocation Preview */}
           <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-xs">
             <p className="font-extrabold uppercase tracking-wider text-indigo-700">
               FEFO Batch Allocation Preview ({preview.available} usable available)
@@ -886,7 +880,7 @@ function AdjustStockModal({ batch, supply, onClose, onConfirm }) {
     <Modal open onClose={onClose} width="max-w-md" label="Adjust batch stock">
       <form onSubmit={submit}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          Inventory Clerk · Stock Adjustment
+          Administrative Clerk · Stock Adjustment
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
           Adjust Batch · {batch.batch_number}
