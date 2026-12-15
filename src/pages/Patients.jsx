@@ -13,7 +13,6 @@ export default function Patients() {
   const [selectedId, setSelectedId] = useState(null)
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
   const [visitFor, setVisitFor] = useState(null)
-  const [continuingVisit, setContinuingVisit] = useState(null)
 
   useEffect(() => { if (params.get('register')) setParams({}, { replace: true }) }, []) // eslint-disable-line
 
@@ -48,17 +47,6 @@ export default function Patients() {
 
   const selected = patients.find((p) => p.patient_id === selectedId)
   const doctorRole = isDoctor(user) && !isNurse(user)
-
-  const openNewVisit = (patient) => {
-    if (!doctorRole) return
-    setContinuingVisit(null)
-    setVisitFor(patient)
-  }
-
-  const closeVisitDialog = () => {
-    setVisitFor(null)
-    setContinuingVisit(null)
-  }
 
   const handleCompletePatientQueue = (patientId) => {
     if (!doctorRole) return
@@ -174,7 +162,7 @@ export default function Patients() {
         {selected ? (
           <PatientChart
             patient={selected}
-            onAddVisit={() => openNewVisit(selected)}
+            onAddVisit={() => doctorRole && setVisitFor(selected)}
             onMarkDone={() => handleCompletePatientQueue(selected.patient_id)}
           />
         ) : (
@@ -198,7 +186,7 @@ export default function Patients() {
         onDone={(id) => { setRegisterOpen(false); setSelectedId(id); setQ('') }}
       />
       {doctorRole && (
-        <VisitDialog patient={visitFor} visit={continuingVisit} onClose={closeVisitDialog} />
+        <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />
       )}
     </div>
   )
