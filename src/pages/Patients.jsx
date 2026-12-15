@@ -9,12 +9,14 @@ import {
   Clock,
   CloudOff,
   EyeOff,
+  FileText,
+  History,
   ListPlus,
   Pencil,
-  Pill,
   Plus,
   RefreshCw,
   Search,
+  Stethoscope,
   Thermometer,
   Users,
   Wifi,
@@ -23,7 +25,6 @@ import {
 } from 'lucide-react'
 import Modal from '../components/Modal.jsx'
 import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
-import VisitDialog from '../components/VisitDialog.jsx'
 import { DEFAULT_ADDRESS, VISIT_PURPOSES } from '../data/fixtures.js'
 import {
   findSimilarPatients,
@@ -106,12 +107,12 @@ export default function Patients() {
 
   const [params, setParams] = useSearchParams()
   const [q, setQ] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all') // 'all' | 'queue' | 'pending'
-  const [ageFilter, setAgeFilter] = useState('all') // 'all' | 'pediatric' | 'adult' | 'senior'
-  const [sortBy, setSortBy] = useState('queue_first') // 'queue_first' | 'last_visit' | 'visit_count' | 'age' | 'id_asc'
+  const [statusFilter, setStatusFilter] = useState('all')
+  const [ageFilter, setAgeFilter] = useState('all')
+  const [sortBy, setSortBy] = useState('queue_first')
   const [selectedId, setSelectedId] = useState(null)
   const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
-  const [visitFor, setVisitFor] = useState(null)
+  const [diagnosisFor, setDiagnosisFor] = useState(null)
   const [vitalsFor, setVitalsFor] = useState(null)
   const [editDetailsFor, setEditDetailsFor] = useState(null)
   const [queueFor, setQueueFor] = useState(null)
@@ -124,12 +125,11 @@ export default function Patients() {
   const nurseRole = isNurse(user) && !isDoctor(user) && !isBhw(user)
   const bhwRole = isBhw(user) && !isNurse(user) && !isDoctor(user)
 
-  // Map waiting visits in FIFO order so queue position (#1, #2...) and purpose tags show immediately
   const waitingVisitMap = useMemo(() => {
     const waiting = visits
       .filter((v) => v.queue_status === 'waiting')
       .slice()
-      .reverse() // oldest queued first -> #1
+      .reverse()
     const map = new Map()
     waiting.forEach((v, idx) => {
       if (!map.has(v.patient_id)) {
@@ -215,7 +215,6 @@ export default function Patients() {
     })
   }, [patients, q, statusFilter, ageFilter, sortBy, patientMetaMap, waitingVisitMap])
 
-  // Auto-select first matching record so split-pane clinical preview stays active
   useEffect(() => {
     if (results.length === 0) return
     if (!selectedId || !results.some((p) => p.patient_id === selectedId)) {
@@ -246,7 +245,6 @@ export default function Patients() {
           </p>
         </div>
 
-        {/* Granular Offline-First Sync Status Strip */}
         <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-100 bg-white px-3.5 py-2 text-xs shadow-xs">
           <span
             className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold ${
@@ -282,7 +280,6 @@ export default function Patients() {
         </div>
       </div>
 
-      {/* Search, Queue/Sync Filters, Age Group Filter, Sort & Register */}
       <div className="sticky top-0 z-20 -mx-2 mt-5 flex flex-wrap items-center gap-2.5 bg-white/95 px-2 py-3 backdrop-blur">
         <label className="relative flex min-w-[240px] flex-1 items-center sm:max-w-sm">
           <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
@@ -295,7 +292,6 @@ export default function Patients() {
           />
         </label>
 
-        {/* Status filter pills */}
         <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs font-bold">
           <button
             type="button"
@@ -326,7 +322,6 @@ export default function Patients() {
           </button>
         </div>
 
-        {/* Age Group Filter */}
         <select
           aria-label="Filter by age group"
           value={ageFilter}
@@ -339,7 +334,6 @@ export default function Patients() {
           <option value="senior">Senior (60+y)</option>
         </select>
 
-        {/* Sort Selector */}
         <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700">
           <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
           <select
@@ -369,7 +363,6 @@ export default function Patients() {
         </div>
       </div>
 
-      {/* Split-Pane Directory + Quick-Preview Clinical Chart */}
       <div className="mt-4 grid gap-6 lg:grid-cols-[0.95fr_1.4fr]">
         <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-sm">
           <div className="flex items-end justify-between bg-gradient-to-r from-indigo-100 to-sky-100 px-5 py-4">
@@ -439,7 +432,6 @@ export default function Patients() {
                     </span>
                   </button>
 
-                  {/* Direct row queue toggle for BHW */}
                   {bhwRole ? (
                     qEntry ? (
                       <button
@@ -482,7 +474,7 @@ export default function Patients() {
           <PatientChart
             patient={selected}
             queueInfo={waitingVisitMap.get(selected.patient_id)}
-            onAddVisit={() => doctorRole && setVisitFor(selected)}
+            onAddDiagnosis={() => doctorRole && setDiagnosisFor(selected)}
             onAddVitals={() => nurseRole && setVitalsFor(selected)}
             onEditDetails={() => bhwRole && setEditDetailsFor(selected)}
             onOpenQueueModal={() => bhwRole && setQueueFor(selected)}
@@ -512,7 +504,9 @@ export default function Patients() {
           setQ('')
         }}
       />
-      {doctorRole && <VisitDialog patient={visitFor} onClose={() => setVisitFor(null)} />}
+      {doctorRole && (
+        <DoctorDiagnosisModal patient={diagnosisFor} onClose={() => setDiagnosisFor(null)} />
+      )}
       {nurseRole && <NurseVitalsModal patient={vitalsFor} onClose={() => setVitalsFor(null)} />}
       {bhwRole && (
         <>
@@ -521,6 +515,115 @@ export default function Patients() {
         </>
       )}
     </div>
+  )
+}
+
+function DoctorDiagnosisModal({ patient, onClose }) {
+  const { addVisit, updateVisit, visits, user } = useWorkspace()
+  const [f, setF] = useState({
+    diagnosis: '',
+    clinical_notes: '',
+    prescription_notes: '',
+  })
+
+  const waitingVisit = useMemo(
+    () =>
+      patient
+        ? visits.find((v) => v.patient_id === patient.patient_id && v.queue_status === 'waiting') || null
+        : null,
+    [patient, visits],
+  )
+
+  useEffect(() => {
+    if (!patient) return
+    setF({
+      diagnosis: waitingVisit?.diagnosis || '',
+      clinical_notes: waitingVisit?.clinical_notes || '',
+      prescription_notes: waitingVisit?.prescription_notes || '',
+    })
+  }, [patient, waitingVisit])
+
+  if (!patient || !isDoctor(user)) return null
+
+  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
+
+  const save = (e) => {
+    e.preventDefault()
+    const payload = {
+      diagnosis: f.diagnosis.trim(),
+      clinical_notes: f.clinical_notes.trim(),
+      prescription_notes: f.prescription_notes.trim(),
+    }
+    if (waitingVisit) {
+      updateVisit(waitingVisit.visit_id, payload, true)
+    } else {
+      addVisit(patient.patient_id, {
+        ...payload,
+        purpose_of_visit: 'Clinical Diagnosis',
+      })
+    }
+    onClose()
+  }
+
+  return (
+    <Modal open onClose={onClose} width="max-w-lg" label="Add diagnosis">
+      <form onSubmit={save}>
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          {user?.role || 'Doctor'} · Clinical Assessment
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Add diagnosis · {patient.first_name} {patient.last_name}
+        </h2>
+        <p className="text-sm text-slate-500">
+          Record diagnosis, clinical notes, and prescription notes for {patient.patient_id}.
+        </p>
+
+        <div className="mt-4 space-y-3.5">
+          <div>
+            <label className="label">Diagnosis *</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="e.g., Essential Hypertension (Stage 1)"
+              value={f.diagnosis}
+              onChange={set('diagnosis')}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="label">Clinical Notes</label>
+            <textarea
+              rows={3}
+              className="input"
+              placeholder="Physical exam findings, assessment, and clinical observations..."
+              value={f.clinical_notes}
+              onChange={set('clinical_notes')}
+            />
+          </div>
+
+          <div>
+            <label className="label">Prescription Notes</label>
+            <textarea
+              rows={3}
+              className="input"
+              placeholder="Treatment regimen, dosage instructions, lifestyle advice, and follow-up schedule..."
+              value={f.prescription_notes}
+              onChange={set('prescription_notes')}
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" className="btn-dark py-2">
+            Save diagnosis
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
@@ -553,7 +656,6 @@ function BhwQueueIntakeModal({ patient, onClose }) {
     if (!notes) setNotes(tpl.prompt)
   }
 
-  // Surface any potential duplicate charts matching name + DOB
   const duplicates = findSimilarPatients(patients, patient).filter(
     (m) => m.patient.patient_id !== patient.patient_id
   )
@@ -598,7 +700,6 @@ function BhwQueueIntakeModal({ patient, onClose }) {
           </div>
         )}
 
-        {/* Structured Quick-Entry Templates */}
         <div className="mt-4">
           <label className="label">BHW Quick-Entry Template</label>
           <div className="grid grid-cols-2 gap-2">
@@ -992,17 +1093,21 @@ function QueueBadge({ status, order, purpose, priority }) {
 function PatientChart({
   patient,
   queueInfo,
-  onAddVisit,
+  onAddDiagnosis,
   onAddVitals,
   onEditDetails,
   onOpenQueueModal,
   onMarkDone,
 }) {
-  const { visits, dispensing, supplies, batches, user } = useWorkspace()
-  const history = visits
-    .filter((v) => v.patient_id === patient.patient_id)
-    .sort((a, b) => b.visit_date.localeCompare(a.visit_date))
-  const meds = dispensing.filter((d) => d.patient_id === patient.patient_id)
+  const { visits, user } = useWorkspace()
+  const history = useMemo(
+    () =>
+      visits
+        .filter((v) => v.patient_id === patient.patient_id)
+        .sort((a, b) => (b.visit_date || '').localeCompare(a.visit_date || '')),
+    [visits, patient.patient_id],
+  )
+
   const doctorRole = isDoctor(user) && !isNurse(user) && !isBhw(user)
   const nurseRole = isNurse(user) && !isDoctor(user) && !isBhw(user)
   const bhwRole = isBhw(user) && !isNurse(user) && !isDoctor(user)
@@ -1014,6 +1119,9 @@ function PatientChart({
   const hasWaitingVisit = history.some((v) => v.queue_status === 'waiting')
   const latestWithVitals = history.find((v) => v.vitals_json && Object.keys(v.vitals_json).length > 0)
   const latestCompleted = history.find((v) => v.queue_status !== 'waiting') || history[0]
+  const priorDiagnoses = history
+    .slice(1)
+    .filter((v) => v.diagnosis && String(v.diagnosis).trim().length > 0)
 
   return (
     <section className="card rise overflow-hidden border border-indigo-100 shadow-md">
@@ -1038,7 +1146,6 @@ function PatientChart({
           </span>
         </div>
 
-        {/* Patient identity row with role action button on the far right */}
         <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
           <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
             <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-extrabold text-white shadow-sm">
@@ -1093,28 +1200,26 @@ function PatientChart({
 
           {doctorRole && (
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              {hasWaitingVisit ? (
+              <button
+                type="button"
+                onClick={onAddDiagnosis}
+                className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-5 py-3 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
+              >
+                <Stethoscope className="h-4 w-4" /> Add diagnosis
+              </button>
+              {hasWaitingVisit && (
                 <button
                   type="button"
                   onClick={onMarkDone}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-5 py-3 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-700"
+                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-700"
                 >
                   <CheckCircle2 className="h-4 w-4" /> Mark as Done
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={onAddVisit}
-                  className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-5 py-3 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
-                >
-                  <Plus className="h-4 w-4" /> New visit
                 </button>
               )}
             </div>
           )}
         </div>
 
-        {/* Compact Quick-Summary Strip (Active Triage Note + Last Visit Summary) */}
         <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
           <div className="rounded-xl border border-indigo-100 bg-white px-4 py-3 text-xs">
             <p className="tracked text-[10px] font-bold uppercase text-indigo-500">Active Triage / Care Note</p>
@@ -1138,7 +1243,6 @@ function PatientChart({
           </div>
         </div>
 
-        {/* CareSync-styled Patient Details Card */}
         <div className="mt-4 rounded-2xl border border-indigo-100/90 bg-slate-50/70 p-5">
           <div className="flex items-center justify-between gap-2">
             <p className="tracked text-[10px] font-bold uppercase text-indigo-900/60">
@@ -1180,7 +1284,6 @@ function PatientChart({
           </dl>
         </div>
 
-        {/* Latest Recorded Vitals Strip */}
         {latestWithVitals && (
           <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-rose-100 bg-rose-50/50 px-4 py-2.5 text-xs">
             <span className="mr-1 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
@@ -1194,7 +1297,6 @@ function PatientChart({
         )}
       </div>
 
-      {/* Clinical Encounter History */}
       <div className="p-7">
         <div className="flex items-center justify-between">
           <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-600">
@@ -1207,6 +1309,24 @@ function PatientChart({
           )}
         </div>
 
+        {canViewHistory && priorDiagnoses.length > 0 && (
+          <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 text-xs">
+            <p className="flex items-center gap-1.5 font-extrabold uppercase tracking-wider text-indigo-700">
+              <History className="h-3.5 w-3.5" /> Prior Diagnoses on Record ({priorDiagnoses.length})
+            </p>
+            <div className="mt-2 flex flex-wrap gap-2">
+              {priorDiagnoses.map((pv) => (
+                <span
+                  key={pv.visit_id}
+                  className="rounded-lg border border-indigo-200/80 bg-white px-2.5 py-1 font-semibold text-indigo-950"
+                >
+                  {fmtDate(pv.visit_date)}: <b>{pv.diagnosis}</b>
+                </span>
+              ))}
+            </div>
+          </div>
+        )}
+
         {history.length === 0 && (
           <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
             No clinical encounters recorded yet.
@@ -1214,9 +1334,9 @@ function PatientChart({
         )}
 
         <ol className="relative mt-5 space-y-5 border-l-2 border-indigo-100 pl-6">
-          {history.map((v) => {
-            const vm = meds.filter((d) => d.visit_id === v.visit_id)
+          {history.map((v, idx) => {
             const isWaiting = v.queue_status === 'waiting'
+            const isPriorEncounter = idx > 0
             return (
               <li key={v.visit_id} className="relative">
                 <span
@@ -1234,6 +1354,11 @@ function PatientChart({
                     <span className="rounded-lg bg-indigo-100/80 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
                       {v.purpose_of_visit}
                     </span>
+                    {isPriorEncounter && (
+                      <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
+                        Prior Encounter
+                      </span>
+                    )}
                     <QueueBadge
                       status={v.queue_status || 'done'}
                       order={isWaiting ? queueInfo?.order : undefined}
@@ -1265,46 +1390,40 @@ function PatientChart({
                   )}
 
                   {canViewHistory && (
-                    <>
-                      <div className="mt-3.5 space-y-1.5 text-sm text-slate-700">
-                        {v.chief_complaint && (
-                          <p>
-                            <b className="text-slate-900">Chief Complaint:</b> {v.chief_complaint}
-                          </p>
-                        )}
-                        {v.diagnosis && (
-                          <p>
-                            <b className="text-slate-900">Diagnosis:</b> {v.diagnosis}
-                          </p>
-                        )}
-                        {v.clinical_notes && (
-                          <p>
-                            <b className="text-slate-900">Clinical Notes:</b> {v.clinical_notes}
-                          </p>
-                        )}
-                        {v.prescription_notes && (
-                          <p className="flex items-center gap-1.5 pt-0.5">
-                            <ClipboardList className="h-4 w-4 shrink-0 text-indigo-500" />
-                            <span>
-                              <b className="text-slate-900">Rx / Instructions:</b> {v.prescription_notes}
-                            </span>
-                          </p>
-                        )}
-                      </div>
-
-                      {vm.length > 0 && (
-                        <div className="mt-4 border-t border-slate-200/70 pt-3.5">
-                          <p className="mb-2 flex items-center gap-1.5 text-xs font-extrabold uppercase tracking-wide text-emerald-700">
-                            <Pill className="h-3.5 w-3.5" /> Dispensed Medicines ({vm.length})
-                          </p>
-                          <ul className="grid gap-2 sm:grid-cols-2">
-                            {vm.map((d) => (
-                              <DispensedItem key={d.transaction_id} d={d} supplies={supplies} batches={batches} />
-                            ))}
-                          </ul>
-                        </div>
+                    <div className="mt-3.5 space-y-2 text-sm text-slate-700">
+                      {v.chief_complaint && (
+                        <p>
+                          <b className="text-slate-900">Chief Complaint:</b> {v.chief_complaint}
+                        </p>
                       )}
-                    </>
+                      {v.diagnosis && (
+                        <p className="flex items-start gap-1.5">
+                          <Stethoscope className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
+                          <span>
+                            <b className="text-slate-900">
+                              {isPriorEncounter ? 'Prior Diagnosis:' : 'Diagnosis:'}
+                            </b>{' '}
+                            {v.diagnosis}
+                          </span>
+                        </p>
+                      )}
+                      {v.clinical_notes && (
+                        <p className="flex items-start gap-1.5">
+                          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
+                          <span>
+                            <b className="text-slate-900">Clinical Notes:</b> {v.clinical_notes}
+                          </span>
+                        </p>
+                      )}
+                      {v.prescription_notes && (
+                        <p className="flex items-start gap-1.5 pt-0.5">
+                          <ClipboardList className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
+                          <span>
+                            <b className="text-slate-900">Prescription Notes:</b> {v.prescription_notes}
+                          </span>
+                        </p>
+                      )}
+                    </div>
                   )}
                 </div>
               </li>
@@ -1313,39 +1432,6 @@ function PatientChart({
         </ol>
       </div>
     </section>
-  )
-}
-
-function DispensedItem({ d, supplies, batches }) {
-  const s = supplies.find((item) => item.supply_id === d.supply_id) || {}
-  const b = batches.find((batch) => batch.batch_id === d.batch_id) || {}
-
-  const name = s.item_name || s.name || s.medicine_name || 'Unknown item'
-  const type = d.dosage_form || s.dosage_form || s.form || s.category || null
-  const instructions = d.dosage_instructions || d.instructions || null
-  const unit = s.unit || s.uom || ''
-  const qty = d.quantity_dispensed ?? d.quantity ?? d.qty
-
-  return (
-    <li className="rounded-lg bg-emerald-50 px-3 py-2.5 text-xs text-emerald-900 ring-1 ring-emerald-100">
-      <p className="text-sm font-bold">{name}</p>
-      <dl className="mt-1 grid grid-cols-[auto_1fr] gap-x-2 gap-y-0.5">
-        {b.batch_number && (
-          <>
-            <dt className="font-semibold text-emerald-700">Batch</dt>
-            <dd>
-              {b.batch_number} {b.expiration_date ? `(Exp ${b.expiration_date})` : ''}
-            </dd>
-          </>
-        )}
-        <dt className="font-semibold text-emerald-700">Type / form</dt>
-        <dd>{type || 'Not recorded'}</dd>
-        <dt className="font-semibold text-emerald-700">Dosage / instructions</dt>
-        <dd>{instructions || 'Not recorded'}</dd>
-        <dt className="font-semibold text-emerald-700">Quantity</dt>
-        <dd>{qty != null ? `${qty}${unit ? ` ${unit}` : ''}` : 'Not recorded'}</dd>
-      </dl>
-    </li>
   )
 }
 
