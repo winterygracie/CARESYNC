@@ -53,7 +53,6 @@ export default function Patients() {
   )
 
   const doctorRole = isDoctor(user) && !isNurse(user)
-  const nurseRole = isNurse(user)
 
   const openNewVisit = (patient) => {
     if (!doctorRole) return
@@ -62,7 +61,7 @@ export default function Patients() {
   }
 
   const openExistingVisit = (patient, visit) => {
-    if (!doctorRole && !nurseRole) return
+    if (!doctorRole) return
     setContinuingVisit(visit)
     setVisitFor(patient)
   }
@@ -216,7 +215,9 @@ export default function Patients() {
         onClose={() => setRegisterOpen(false)}
         onDone={(id) => { setRegisterOpen(false); setSelectedId(id); setQ('') }}
       />
-      <VisitDialog patient={visitFor} visit={continuingVisit} onClose={closeVisitDialog} />
+      {doctorRole && (
+        <VisitDialog patient={visitFor} visit={continuingVisit} onClose={closeVisitDialog} />
+      )}
     </div>
   )
 }
@@ -247,13 +248,11 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
     .sort((a, b) => b.visit_date.localeCompare(a.visit_date))
   const meds = dispensing.filter((d) => d.patient_id === patient.patient_id)
   const doctorRole = isDoctor(user) && !isNurse(user)
-  const nurseRole = isNurse(user)
-  const canViewHistory = doctorRole || can('patients.history')
+  const canViewHistory = doctorRole
   const canComplete = doctorRole && can('visits.complete')
   const age = Math.floor((Date.now() - new Date(patient.dob)) / 3.15576e10)
 
   const isReturning = history.length >= 1
-  const waitingVisit = history.find((v) => v.queue_status === 'waiting') || null
 
   return (
     <section className="card rise overflow-hidden">
@@ -277,23 +276,11 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
           </p>
         </div>
 
-        {/* NURSE: "Add vitals" on queued BHW-logged visit — never "+ New visit" */}
-        {nurseRole ? (
-          waitingVisit ? (
-            <button
-              type="button"
-              onClick={() => onContinueVisit(waitingVisit)}
-              className="btn-dark py-2"
-            >
-              <Thermometer className="h-4 w-4" /> Add vitals
-            </button>
-          ) : null
-        ) : (
-          doctorRole && (
-            <button onClick={onAddVisit} className="btn-dark py-2">
-              <Plus className="h-4 w-4" /> New visit
-            </button>
-          )
+        {/* Doctor only: may create or document visits in patient chart */}
+        {doctorRole && (
+          <button onClick={onAddVisit} className="btn-dark py-2">
+            <Plus className="h-4 w-4" /> New visit
+          </button>
         )}
       </div>
 
@@ -304,7 +291,7 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
           </h3>
           {!canViewHistory && (
             <span className="flex items-center gap-1 rounded-full bg-slate-100 px-2.5 py-1 text-[10px] font-bold text-slate-500">
-              <EyeOff className="h-3 w-3" /> Clinical history restricted to Doctor
+              <EyeOff className="h-3 w-3" /> Clinical chart records restricted to Doctor
             </span>
           )}
         </div>
@@ -339,30 +326,19 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                     </span>
                   </div>
 
-                  {isWaiting && (doctorRole || nurseRole || canComplete) && (
+                  {isWaiting && doctorRole && (
                     <div className="mt-3 flex flex-wrap items-center justify-between gap-2 rounded-lg border border-sky-200 bg-white px-3 py-2">
                       <span className="text-xs font-medium text-slate-600">
                         Patient is currently waiting in the clinical queue.
                       </span>
                       <div className="flex items-center gap-2">
-                        {nurseRole && (
-                          <button
-                            type="button"
-                            onClick={() => onContinueVisit(v)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
-                          >
-                            <Thermometer className="h-3.5 w-3.5" /> Add vitals
-                          </button>
-                        )}
-                        {doctorRole && (
-                          <button
-                            type="button"
-                            onClick={() => onContinueVisit(v)}
-                            className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
-                          >
-                            <Stethoscope className="h-3.5 w-3.5" /> Document visit
-                          </button>
-                        )}
+                        <button
+                          type="button"
+                          onClick={() => onContinueVisit(v)}
+                          className="inline-flex items-center gap-1.5 rounded-lg bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
+                        >
+                          <Stethoscope className="h-3.5 w-3.5" /> Document visit
+                        </button>
                         {canComplete && (
                           <button
                             type="button"
@@ -376,29 +352,23 @@ function PatientChart({ patient, onAddVisit, onContinueVisit }) {
                     </div>
                   )}
 
-                  {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
-                    <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
-                      <Thermometer className="h-4 w-4 text-rose-400" />
-                      {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
-                      {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
-                      {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
-                      {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
-                      {v.vitals_recorded_by && (
-                        <span className="text-[10px] text-slate-400">
-                          · Vitals by {userName(v.vitals_recorded_by)}
-                        </span>
-                      )}
-                    </div>
-                  )}
-
-                  {v.chief_complaint && (
-                    <p className="mt-2 text-xs text-slate-600">
-                      <b>Complaint:</b> {v.chief_complaint}
-                    </p>
-                  )}
-
                   {canViewHistory && (
                     <>
+                      {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px]">
+                          <Thermometer className="h-4 w-4 text-rose-400" />
+                          {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
+                          {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
+                          {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
+                          {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
+                        </div>
+                      )}
+
+                      {v.chief_complaint && (
+                        <p className="mt-2 text-xs text-slate-600">
+                          <b>Complaint:</b> {v.chief_complaint}
+                        </p>
+                      )}
                       {v.diagnosis && (
                         <p className="mt-1 text-xs text-slate-600">
                           <b>Diagnosis:</b> {v.diagnosis}
