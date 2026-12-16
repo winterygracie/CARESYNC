@@ -8,7 +8,7 @@ CareSync is a web application built with Vite and JavaScript (`96.7%` JavaScript
 
 
 - Live Deployment: [caresyncapp-pink.vercel.app](https://caresyncapp-pink.vercel.app/)
-- Repository: [winterygracie/caresync-draft]https://github.com/winterygracie/CARESYNC)
+- Repository: [winterygracie/CARESYNC](https://github.com/winterygracie/CARESYNC)
 
 ## Team
 
