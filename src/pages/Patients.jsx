@@ -1,1057 +1,740 @@
 import { useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
 import {
   AlertTriangle,
-  ArrowUpDown,
-  ArrowUpRight,
+  ArrowDownUp,
   CheckCircle2,
-  ClipboardList,
+  ClipboardCheck,
   Clock,
-  CloudOff,
-  EyeOff,
-  FileText,
-  History,
-  ListPlus,
+  Layers,
+  PackagePlus,
   Pencil,
+  Pill,
   Plus,
-  RefreshCw,
   Search,
-  Stethoscope,
-  Thermometer,
-  Users,
-  Wifi,
-  WifiOff,
-  X,
+  ShieldAlert,
+  SlidersHorizontal,
 } from 'lucide-react'
 import Modal from '../components/Modal.jsx'
-import RegisterPatientDialog from '../components/RegisterPatientDialog.jsx'
-import { DEFAULT_ADDRESS, VISIT_PURPOSES } from '../data/fixtures.js'
 import {
-  findSimilarPatients,
   fmtDate,
-  initials,
-  isBhw,
-  isDoctor,
-  isNurse,
+  isClerk,
+  isExpired,
+  planFefo,
+  todayISO,
   userName,
   useWorkspace,
 } from '../lib/workspace.jsx'
 
-const fmtLongDate = (iso) =>
-  iso
-    ? new Date(iso.length === 10 ? `${iso}T00:00:00` : iso).toLocaleDateString('en-US', {
-        month: 'long',
-        day: 'numeric',
-        year: 'numeric',
-      })
-    : 'Not recorded'
+const EXPIRY_SOON_DAYS = 60
 
-const calcAge = (dob) => {
-  if (!dob) return null
-  const age = Math.floor((Date.now() - new Date(dob).getTime()) / 3.15576e10)
-  return Number.isFinite(age) && age >= 0 ? age : null
+const addDaysISO = (baseISO, days) => {
+  const dt = new Date(`${baseISO}T00:00:00`)
+  dt.setDate(dt.getDate() + days)
+  return dt.toISOString().slice(0, 10)
 }
 
-const BHW_TEMPLATES = [
-  {
-    id: 'bp_check',
-    label: 'BP / Vital Check',
-    purpose: 'BP Check',
-    priority: 'routine',
-    prompt: 'Routine BP & vital signs monitoring; ask about dizziness, headache, or missed maintenance meds.',
-  },
-  {
-    id: 'maternal',
-    label: 'Maternal / Prenatal',
-    purpose: 'Prenatal',
-    priority: 'priority',
-    prompt: 'Prenatal check-in (AOG, fetal movement, maternal BP/weight, iron-folic acid compliance).',
-  },
-  {
-    id: 'pediatric',
-    label: 'Pediatric / Immunization',
-    purpose: 'Immunization',
-    priority: 'priority',
-    prompt: 'Child growth & immunization schedule verification (weight, temp, vaccine dose due).',
-  },
-  {
-    id: 'home_followup',
-    label: 'Home Visit Follow-up',
-    purpose: 'Follow-up',
-    priority: 'routine',
-    prompt: 'Barangay outreach / home-visit follow-up on previous consultation and medication adherence.',
-  },
-]
-
-const PRIORITY_STYLES = {
-  urgent: 'bg-rose-100 text-rose-700 ring-1 ring-rose-200',
-  priority: 'bg-amber-100 text-amber-800 ring-1 ring-amber-200',
-  routine: 'bg-sky-100 text-sky-700',
-}
-
-export default function Patients() {
+export default function Inventory() {
   const {
-    patients,
-    visits,
-    can,
-    markVisitDone,
-    markPatientQueueDone,
-    removeFromQueue,
-    isOnline,
-    syncing,
-    pendingCount,
-    lastSync,
-    runSync,
     user,
+    supplies,
+    batches,
+    dispensing,
+    adjustments,
+    patients,
+    receiveBatch,
+    dispense,
+    adjustStock,
   } = useWorkspace()
 
-  const [params, setParams] = useSearchParams()
+  const today = todayISO()
+  const soonCutoff = addDaysISO(today, EXPIRY_SOON_DAYS)
+
+  const [tab, setTab] = useState('stock') // 'stock' | 'batches' | 'dispensing' | 'adjustments'
   const [q, setQ] = useState('')
-  const [statusFilter, setStatusFilter] = useState('all')
-  const [ageFilter, setAgeFilter] = useState('all')
-  const [sortBy, setSortBy] = useState('queue_first')
-  const [selectedId, setSelectedId] = useState(null)
-  const [registerOpen, setRegisterOpen] = useState(params.get('register') === '1')
-  const [diagnosisFor, setDiagnosisFor] = useState(null)
-  const [vitalsFor, setVitalsFor] = useState(null)
-  const [editDetailsFor, setEditDetailsFor] = useState(null)
-  const [queueFor, setQueueFor] = useState(null)
+  const [stockFilter, setStockFilter] = useState('all') // 'all' | 'low' | 'expiring' | 'pending'
+  const [sortBy, setSortBy] = useState('name') // 'name' | 'stock_asc' | 'stock_desc' | 'expiry'
 
-  useEffect(() => {
-    if (params.get('register')) setParams({}, { replace: true })
-  }, []) // eslint-disable-line
+  const [receiveOpen, setReceiveOpen] = useState(false)
+  const [dispenseForSupply, setDispenseForSupply] = useState(null)
+  const [editStockForSupply, setEditStockForSupply] = useState(null)
+  const [adjustForBatch, setAdjustForBatch] = useState(null)
 
-  const doctorRole = isDoctor(user) && !isNurse(user) && !isBhw(user)
-  const nurseRole = isNurse(user) && !isDoctor(user) && !isBhw(user)
-  const bhwRole = isBhw(user) && !isNurse(user) && !isDoctor(user)
+  // Administrative Clerk handles receiving, FEFO dispensing, and stock editing/adjustments
+  const clerkRole = isClerk(user)
+  const canReceive = clerkRole
+  const canAdjust = clerkRole
+  const canDispense = clerkRole
 
-  const waitingVisitMap = useMemo(() => {
-    const waiting = visits
-      .filter((v) => v.queue_status === 'waiting')
-      .slice()
-      .reverse()
-    const map = new Map()
-    waiting.forEach((v, idx) => {
-      if (!map.has(v.patient_id)) {
-        map.set(v.patient_id, { visit: v, order: idx + 1 })
+  const supplySummaries = useMemo(() => {
+    return supplies.map((s) => {
+      const sBatches = batches.filter((b) => b.supply_id === s.supply_id)
+      const usableBatches = sBatches.filter((b) => b.quantity_on_hand > 0 && !isExpired(b, today))
+      const expiredBatches = sBatches.filter((b) => b.quantity_on_hand > 0 && isExpired(b, today))
+      const expiringSoonBatches = usableBatches.filter((b) => b.expiration_date <= soonCutoff)
+
+      const usableQty = usableBatches.reduce((sum, b) => sum + Number(b.quantity_on_hand || 0), 0)
+      const expiredQty = expiredBatches.reduce((sum, b) => sum + Number(b.quantity_on_hand || 0), 0)
+      const nextExpiry =
+        usableBatches
+          .slice()
+          .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date))[0]?.expiration_date || ''
+
+      const reorderLevel = Number(s.reorder_level ?? 10)
+      const isLowStock = usableQty <= reorderLevel
+      const hasPending =
+        sBatches.some((b) => b.sync_status === 'pending') ||
+        dispensing.some((d) => d.supply_id === s.supply_id && d.sync_status === 'pending')
+
+      return {
+        supply: s,
+        sBatches,
+        usableQty,
+        expiredQty,
+        nextExpiry,
+        reorderLevel,
+        isLowStock,
+        expiringSoonCount: expiringSoonBatches.length,
+        hasPending,
       }
     })
-    return map
-  }, [visits])
+  }, [supplies, batches, dispensing, today, soonCutoff])
 
-  const patientMetaMap = useMemo(() => {
-    const map = new Map()
-    for (const p of patients) {
-      const pVisits = visits
-        .filter((v) => v.patient_id === p.patient_id)
-        .sort((a, b) => (b.visit_date || '').localeCompare(a.visit_date || ''))
-      const hasPending =
-        p.sync_status === 'pending' || pVisits.some((v) => v.sync_status === 'pending')
-      map.set(p.patient_id, {
-        visitCount: pVisits.length,
-        lastVisitDate: pVisits[0]?.visit_date || '',
-        age: calcAge(p.dob),
-        hasPending,
-      })
-    }
-    return map
-  }, [patients, visits])
+  const filteredSupplies = useMemo(() => {
+    const term = q.trim().toLowerCase()
+    const list = supplySummaries.filter((row) => {
+      if (stockFilter === 'low' && !row.isLowStock) return false
+      if (stockFilter === 'expiring' && row.expiringSoonCount === 0) return false
+      if (stockFilter === 'pending' && !row.hasPending) return false
 
-  const pendingPatientCount = useMemo(
-    () => patients.filter((p) => patientMetaMap.get(p.patient_id)?.hasPending).length,
-    [patients, patientMetaMap],
-  )
-
-  const results = useMemo(() => {
-    const t = q.trim().toLowerCase()
-    const filtered = patients.filter((p) => {
-      const meta = patientMetaMap.get(p.patient_id) || {}
-      const inQueue = waitingVisitMap.has(p.patient_id)
-
-      if (statusFilter === 'queue' && !inQueue) return false
-      if (statusFilter === 'pending' && !meta.hasPending) return false
-
-      if (ageFilter !== 'all') {
-        if (meta.age == null) return false
-        if (ageFilter === 'pediatric' && meta.age >= 18) return false
-        if (ageFilter === 'adult' && (meta.age < 18 || meta.age >= 60)) return false
-        if (ageFilter === 'senior' && meta.age < 60) return false
-      }
-
-      if (!t) return true
+      if (!term) return true
       return (
-        p.patient_id.toLowerCase().includes(t) ||
-        `${p.first_name} ${p.last_name}`.toLowerCase().includes(t) ||
-        `${p.last_name} ${p.first_name}`.toLowerCase().includes(t) ||
-        (p.address || '').toLowerCase().includes(t)
+        (row.supply.item_name || '').toLowerCase().includes(term) ||
+        (row.supply.category || '').toLowerCase().includes(term) ||
+        (row.supply.dosage_form || '').toLowerCase().includes(term) ||
+        (row.supply.supply_id || '').toLowerCase().includes(term)
       )
     })
 
-    return filtered.sort((a, b) => {
-      const metaA = patientMetaMap.get(a.patient_id) || {}
-      const metaB = patientMetaMap.get(b.patient_id) || {}
-      const qA = waitingVisitMap.get(a.patient_id)
-      const qB = waitingVisitMap.get(b.patient_id)
-
-      if (sortBy === 'queue_first') {
-        if (qA && !qB) return -1
-        if (!qA && qB) return 1
-        if (qA && qB) return qA.order - qB.order
-        return a.patient_id.localeCompare(b.patient_id)
+    return list.sort((a, b) => {
+      if (sortBy === 'stock_asc') return a.usableQty - b.usableQty
+      if (sortBy === 'stock_desc') return b.usableQty - a.usableQty
+      if (sortBy === 'expiry') {
+        if (!a.nextExpiry && !b.nextExpiry) return 0
+        if (!a.nextExpiry) return 1
+        if (!b.nextExpiry) return -1
+        return a.nextExpiry.localeCompare(b.nextExpiry)
       }
-      if (sortBy === 'last_visit') {
-        const cmp = (metaB.lastVisitDate || '').localeCompare(metaA.lastVisitDate || '')
-        return cmp !== 0 ? cmp : a.patient_id.localeCompare(b.patient_id)
-      }
-      if (sortBy === 'visit_count') {
-        const cmp = (metaB.visitCount || 0) - (metaA.visitCount || 0)
-        return cmp !== 0 ? cmp : a.patient_id.localeCompare(b.patient_id)
-      }
-      if (sortBy === 'age') {
-        const cmp = (metaB.age ?? -1) - (metaA.age ?? -1)
-        return cmp !== 0 ? cmp : a.patient_id.localeCompare(b.patient_id)
-      }
-      return a.patient_id.localeCompare(b.patient_id)
+      return (a.supply.item_name || '').localeCompare(b.supply.item_name || '')
     })
-  }, [patients, q, statusFilter, ageFilter, sortBy, patientMetaMap, waitingVisitMap])
+  }, [supplySummaries, q, stockFilter, sortBy])
 
-  useEffect(() => {
-    if (results.length === 0) return
-    if (!selectedId || !results.some((p) => p.patient_id === selectedId)) {
-      setSelectedId(results[0].patient_id)
+  const kpis = useMemo(() => {
+    const lowStockCount = supplySummaries.filter((r) => r.isLowStock).length
+    const expiringCount = supplySummaries.filter((r) => r.expiringSoonCount > 0).length
+    const totalUsableUnits = supplySummaries.reduce((sum, r) => sum + r.usableQty, 0)
+    const pendingItems = supplySummaries.filter((r) => r.hasPending).length
+    return { lowStockCount, expiringCount, totalUsableUnits, pendingItems }
+  }, [supplySummaries])
+
+  const patientNameById = useMemo(() => {
+    const map = new Map()
+    for (const p of patients) {
+      map.set(p.patient_id, `${p.first_name} ${p.last_name}`.trim())
     }
-  }, [results, selectedId])
-
-  const selected = patients.find((p) => p.patient_id === selectedId) || results[0] || null
-
-  const handleMarkPatientDone = (patientId) => {
-    if (!doctorRole) return
-    if (typeof markPatientQueueDone === 'function') {
-      markPatientQueueDone(patientId)
-      return
-    }
-    visits
-      .filter((v) => v.patient_id === patientId && v.queue_status === 'waiting')
-      .forEach((v) => markVisitDone?.(v.visit_id))
-  }
+    return map
+  }, [patients])
 
   return (
-    <div className="rise">
+    <div className="rise space-y-6">
+      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-4xl font-extrabold tracking-tight">Patients &amp; Records</h1>
+          <p className="tracked text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
+            FEFO Batch Control · Pharmacy &amp; Supplies
+          </p>
+          <h1 className="mt-1 text-4xl font-extrabold tracking-tight text-indigo-deep">
+            Inventory &amp; Dispensing
+          </h1>
           <p className="mt-1 text-slate-500">
-            Find patient profiles, manage walk-in queue triage, and document care.
+            Track First-Expired, First-Out (FEFO) medicine batches, receive stock, edit stock, and dispense medicines.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-indigo-100 bg-white px-3.5 py-2 text-xs shadow-xs">
-          <span
-            className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 font-bold ${
-              isOnline ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-100 text-amber-800'
-            }`}
-          >
-            {isOnline ? <Wifi className="h-3.5 w-3.5" /> : <WifiOff className="h-3.5 w-3.5" />}
-            {isOnline ? 'Online' : 'Offline Mode'}
-          </span>
-          <span className="text-slate-500">
-            Last synced:{' '}
-            <b className="text-slate-700">
-              {lastSync
-                ? new Date(lastSync).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
-                : 'Just now'}
-            </b>
-          </span>
-          {pendingCount > 0 ? (
+        <div className="flex flex-wrap items-center gap-2">
+          {canReceive && (
             <button
               type="button"
-              onClick={() => runSync?.('manual')}
-              disabled={!isOnline || syncing}
-              className="inline-flex items-center gap-1 rounded-lg bg-amber-500 px-2.5 py-1 font-bold text-white transition hover:bg-amber-600 disabled:opacity-50"
-            >
-              <RefreshCw className={`h-3 w-3 ${syncing ? 'animate-spin' : ''}`} />
-              {syncing ? 'Syncing...' : `Sync ${pendingCount} pending`}
-            </button>
-          ) : (
-            <span className="rounded-lg bg-slate-100 px-2 py-0.5 font-semibold text-slate-600">
-              All records synced
-            </span>
-          )}
-        </div>
-      </div>
-
-      <div className="sticky top-0 z-20 -mx-2 mt-5 flex flex-wrap items-center gap-2.5 bg-white/95 px-2 py-3 backdrop-blur">
-        <label className="relative flex min-w-[240px] flex-1 items-center sm:max-w-sm">
-          <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
-          <input
-            type="text"
-            value={q}
-            onChange={(e) => setQ(e.target.value)}
-            className="w-full rounded-lg border border-slate-200 bg-white pl-9 pr-3 py-2 text-sm text-ink outline-none transition placeholder:text-slate-400 focus:border-periwinkle focus:ring-2 focus:ring-periwinkle/20"
-            placeholder="Search name, ID (AMP-2026-0001), or purok..."
-          />
-        </label>
-
-        <div className="inline-flex rounded-xl border border-slate-200 bg-white p-1 text-xs font-bold">
-          <button
-            type="button"
-            onClick={() => setStatusFilter('all')}
-            className={`rounded-lg px-3 py-1.5 transition ${
-              statusFilter === 'all' ? 'bg-indigo-deep text-white' : 'text-slate-500 hover:text-ink'
-            }`}
-          >
-            All ({patients.length})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('queue')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
-              statusFilter === 'queue' ? 'bg-indigo-deep text-white' : 'text-slate-500 hover:text-ink'
-            }`}
-          >
-            <Clock className="h-3.5 w-3.5" /> In Queue ({waitingVisitMap.size})
-          </button>
-          <button
-            type="button"
-            onClick={() => setStatusFilter('pending')}
-            className={`flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
-              statusFilter === 'pending' ? 'bg-amber-600 text-white' : 'text-slate-500 hover:text-ink'
-            }`}
-          >
-            <CloudOff className="h-3.5 w-3.5" /> Unsynced ({pendingPatientCount})
-          </button>
-        </div>
-
-        <select
-          aria-label="Filter by age group"
-          value={ageFilter}
-          onChange={(e) => setAgeFilter(e.target.value)}
-          className="rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700 outline-none focus:border-indigo-400"
-        >
-          <option value="all">All ages</option>
-          <option value="pediatric">Pediatric (&lt;18y)</option>
-          <option value="adult">Adult (18–59y)</option>
-          <option value="senior">Senior (60+y)</option>
-        </select>
-
-        <label className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-700">
-          <ArrowUpDown className="h-3.5 w-3.5 text-slate-400" />
-          <select
-            aria-label="Sort directory"
-            value={sortBy}
-            onChange={(e) => setSortBy(e.target.value)}
-            className="bg-transparent outline-none"
-          >
-            <option value="queue_first">Sort: Queued first</option>
-            <option value="last_visit">Sort: Last visit</option>
-            <option value="visit_count">Sort: Most visits</option>
-            <option value="age">Sort: Age (oldest)</option>
-            <option value="id_asc">Sort: Patient ID (A–Z)</option>
-          </select>
-        </label>
-
-        <div className="ml-auto flex flex-wrap items-center gap-2">
-          {can('patients.register') && (
-            <button
-              type="button"
-              onClick={() => setRegisterOpen(true)}
+              onClick={() => setReceiveOpen(true)}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
             >
-              <Plus className="h-4 w-4" /> Register new patient
+              <PackagePlus className="h-4 w-4" /> Receive batch
             </button>
           )}
         </div>
       </div>
 
-      <div className="mt-4 grid items-start gap-6 lg:grid-cols-[0.95fr_1.4fr]">
-        <section className="flex flex-col overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-sm">
-          <div className="flex items-end justify-between bg-gradient-to-r from-indigo-100 to-sky-100 px-5 py-4">
-            <div>
-              <h2 className="text-lg font-extrabold text-indigo-deep">
-                {statusFilter === 'queue'
-                  ? 'Active triage queue'
-                  : statusFilter === 'pending'
-                    ? 'Pending offline uploads'
-                    : 'Patient directory'}
-              </h2>
-              <p className="text-xs text-indigo-900/60">
-                {results.length} of {patients.length} records · Click row to preview chart
-              </p>
-            </div>
-            <p className="tracked text-[10px] font-bold uppercase text-indigo-900/50">
-              {waitingVisitMap.size} waiting
-            </p>
+      {/* KPI Strip */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Usable Stock Units</p>
+          <p className="mt-2 text-3xl font-extrabold text-indigo-deep">
+            {kpis.totalUsableUnits.toLocaleString()}
+          </p>
+          <p className="mt-1 text-xs text-slate-500">Across {supplies.length} tracked supply items</p>
+        </div>
+
+        <div className="rounded-2xl border border-rose-100 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Low / Reorder Stock</p>
+          <p className="mt-2 text-3xl font-extrabold text-rose-600">{kpis.lowStockCount}</p>
+          <p className="mt-1 text-xs text-slate-500">At or below reorder threshold</p>
+        </div>
+
+        <div className="rounded-2xl border border-amber-100 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">
+            Expiring Within {EXPIRY_SOON_DAYS}d
+          </p>
+          <p className="mt-2 text-3xl font-extrabold text-amber-700">{kpis.expiringCount}</p>
+          <p className="mt-1 text-xs text-slate-500">Prioritize in FEFO allocation</p>
+        </div>
+
+        <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-xs">
+          <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Dispensing Logs</p>
+          <p className="mt-2 text-3xl font-extrabold text-indigo-deep">{dispensing.length}</p>
+          <p className="mt-1 text-xs text-slate-500">{kpis.pendingItems} item(s) with pending sync</p>
+        </div>
+      </div>
+
+      {/* Navigation Tabs + Search & Filter Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-xs">
+        <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 text-xs font-bold">
+          {[
+            { id: 'stock', label: 'Stock Summary', icon: Pill },
+            { id: 'batches', label: `FEFO Batches (${batches.length})`, icon: Layers },
+            { id: 'dispensing', label: `Dispensing Log (${dispensing.length})`, icon: ClipboardCheck },
+            { id: 'adjustments', label: `Stock Adjustments (${adjustments.length})`, icon: SlidersHorizontal },
+          ].map((t) => {
+            const Icon = t.icon
+            return (
+              <button
+                key={t.id}
+                type="button"
+                onClick={() => setTab(t.id)}
+                className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 transition ${
+                  tab === t.id ? 'bg-indigo-deep text-white shadow-xs' : 'text-slate-600 hover:text-ink'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                {t.label}
+              </button>
+            )
+          })}
+        </div>
+
+        {tab === 'stock' && (
+          <div className="flex flex-wrap items-center gap-2">
+            <label className="relative flex items-center">
+              <Search className="pointer-events-none absolute left-3 h-4 w-4 text-slate-400" />
+              <input
+                type="text"
+                value={q}
+                onChange={(e) => setQ(e.target.value)}
+                placeholder="Search medicine or form..."
+                className="rounded-xl border border-slate-200 bg-white pl-9 pr-3 py-1.5 text-xs font-medium text-ink outline-none focus:border-indigo-400"
+              />
+            </label>
+
+            <select
+              aria-label="Filter stock status"
+              value={stockFilter}
+              onChange={(e) => setStockFilter(e.target.value)}
+              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 outline-none"
+            >
+              <option value="all">All items</option>
+              <option value="low">Low stock only</option>
+              <option value="expiring">Expiring soon</option>
+              <option value="pending">Pending sync</option>
+            </select>
+
+            <label className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700">
+              <ArrowDownUp className="h-3.5 w-3.5 text-slate-400" />
+              <select
+                aria-label="Sort stock"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value)}
+                className="bg-transparent outline-none"
+              >
+                <option value="name">Name (A–Z)</option>
+                <option value="stock_asc">Usable stock (low → high)</option>
+                <option value="stock_desc">Usable stock (high → low)</option>
+                <option value="expiry">Nearest expiry (FEFO)</option>
+              </select>
+            </label>
           </div>
-
-          <ul className="max-h-[640px] flex-1 divide-y divide-slate-100 overflow-y-auto">
-            {results.map((p) => {
-              const qEntry = waitingVisitMap.get(p.patient_id)
-              const meta = patientMetaMap.get(p.patient_id) || {}
-              const isSelected = selected?.patient_id === p.patient_id
-
-              return (
-                <li
-                  key={p.patient_id}
-                  className={`flex items-center gap-2 px-4 py-3 transition hover:bg-indigo-50/50 ${
-                    isSelected ? 'bg-indigo-50/90 ring-1 ring-inset ring-indigo-200' : ''
-                  }`}
-                >
-                  <button
-                    type="button"
-                    onClick={() => setSelectedId(p.patient_id)}
-                    className="flex min-w-0 flex-1 items-center gap-3 text-left"
-                  >
-                    <span className="grid h-9 w-9 shrink-0 place-items-center rounded-full bg-emerald-50 text-xs font-bold text-rose-500">
-                      {initials(`${p.first_name} ${p.last_name}`)}
-                    </span>
-
-                    <span className="min-w-0 flex-1">
-                      <span className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-indigo-deep">
-                        <span className="truncate">
-                          {p.first_name} {p.last_name}
-                        </span>
-                        {qEntry && (
-                          <QueueBadge
-                            status="waiting"
-                            order={qEntry.order}
-                            purpose={qEntry.visit?.purpose_of_visit}
-                            priority={qEntry.visit?.priority}
-                          />
-                        )}
-                        {meta.hasPending && <Pending />}
-                      </span>
-
-                      <span className="mt-0.5 block truncate text-xs text-slate-500">
-                        {p.patient_id} · DOB {fmtDate(p.dob)}
-                        {meta.age != null ? ` (${meta.age}y)` : ''} · {meta.visitCount || 0} visits
-                      </span>
-
-                      <span className="block truncate text-[11px] text-slate-400">
-                        Last visit: {meta.lastVisitDate ? fmtDate(meta.lastVisitDate) : 'No visits yet'}
-                      </span>
-                    </span>
-                  </button>
-
-                  {bhwRole ? (
-                    qEntry ? (
-                      <button
-                        type="button"
-                        onClick={() => removeFromQueue(p.patient_id)}
-                        title="Remove from queue"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1.5 text-[11px] font-bold text-sky-700 transition hover:bg-rose-50 hover:border-rose-200 hover:text-rose-700"
-                      >
-                        <X className="h-3 w-3" /> Dequeue
-                      </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setSelectedId(p.patient_id)
-                          setQueueFor(p)
-                        }}
-                        title="Add walk-in patient to active queue"
-                        className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-indigo-deep px-2.5 py-1.5 text-[11px] font-bold text-white shadow-xs transition hover:brightness-110"
-                      >
-                        <ListPlus className="h-3.5 w-3.5" /> + Queue
-                      </button>
-                    )
-                  ) : (
-                    <ArrowUpRight className="h-4 w-4 shrink-0 text-rose-300" />
-                  )}
-                </li>
-              )
-            })}
-
-            {results.length === 0 && (
-              <li className="p-8 text-center text-sm text-slate-500">
-                No patient records match your current search or filter criteria.
-              </li>
-            )}
-          </ul>
-
-          <div className="flex items-center justify-between border-t border-slate-100 bg-slate-50/70 px-5 py-2.5 text-[11px] font-semibold text-slate-500">
-            <span>Showing {results.length} patient(s)</span>
-            <span>{pendingPatientCount} unsynced</span>
-          </div>
-        </section>
-
-        {selected ? (
-          <PatientChart
-            patient={selected}
-            queueInfo={waitingVisitMap.get(selected.patient_id)}
-            onAddDiagnosis={() => doctorRole && setDiagnosisFor(selected)}
-            onAddVitals={() => nurseRole && setVitalsFor(selected)}
-            onEditDetails={() => bhwRole && setEditDetailsFor(selected)}
-            onOpenQueueModal={() => bhwRole && setQueueFor(selected)}
-            onMarkDone={() => handleMarkPatientDone(selected.patient_id)}
-          />
-        ) : (
-          <section className="grid min-h-[460px] place-items-center rounded-2xl border border-indigo-100 bg-sky-50/70 p-12 text-center">
-            <div>
-              <span className="mx-auto grid h-14 w-14 place-items-center rounded-2xl bg-white text-indigo-600 shadow-sm">
-                <Users className="h-6 w-6" />
-              </span>
-              <h3 className="mt-4 text-xl font-extrabold">No patients available</h3>
-              <p className="mx-auto mt-1.5 max-w-sm text-sm text-slate-500">
-                Register a new patient or clear active filters to view patient charts.
-              </p>
-            </div>
-          </section>
         )}
       </div>
 
-      <RegisterPatientDialog
-        open={registerOpen}
-        onClose={() => setRegisterOpen(false)}
-        onDone={(id) => {
-          setRegisterOpen(false)
-          setSelectedId(id)
-          setQ('')
-        }}
-      />
-      {doctorRole && (
-        <DoctorDiagnosisModal patient={diagnosisFor} onClose={() => setDiagnosisFor(null)} />
+      {/* TAB 1: STOCK SUMMARY */}
+      {tab === 'stock' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Medicine / Supply</th>
+                  <th className="px-4 py-3.5">Form / Category</th>
+                  <th className="px-4 py-3.5">Usable Stock</th>
+                  <th className="px-4 py-3.5">Nearest Expiry</th>
+                  <th className="px-4 py-3.5">Status</th>
+                  <th className="px-5 py-3.5 text-right">Action</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {filteredSupplies.map(
+                  ({
+                    supply: s,
+                    sBatches,
+                    usableQty,
+                    expiredQty,
+                    nextExpiry,
+                    reorderLevel,
+                    isLowStock,
+                    expiringSoonCount,
+                    hasPending,
+                  }) => (
+                    <tr key={s.supply_id} className="transition hover:bg-indigo-50/40">
+                      <td className="px-5 py-3.5">
+                        <p className="font-bold text-indigo-deep">{s.item_name}</p>
+                        <p className="font-mono text-[11px] text-slate-400">{s.supply_id}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        <p className="font-semibold text-slate-700">{s.dosage_form || '—'}</p>
+                        <p className="text-slate-400">{s.category || 'General'}</p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className="text-base font-extrabold text-ink">
+                          {usableQty}{' '}
+                          <span className="text-xs font-semibold text-slate-500">
+                            {s.unit || 'units'}
+                          </span>
+                        </span>
+                        <p className="text-[11px] text-slate-400">
+                          Reorder ≤ {reorderLevel}
+                          {expiredQty > 0 ? ` · ${expiredQty} expired` : ''}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs font-semibold text-slate-700">
+                        {nextExpiry ? fmtDate(nextExpiry) : 'No active batch'}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {isLowStock && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                              <AlertTriangle className="h-3 w-3" /> Low stock
+                            </span>
+                          )}
+                          {expiringSoonCount > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                              <Clock className="h-3 w-3" /> Expiring soon
+                            </span>
+                          )}
+                          {!isLowStock && expiringSoonCount === 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" /> Healthy
+                            </span>
+                          )}
+                          {hasPending && (
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700 ring-1 ring-amber-200">
+                              Pending sync
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        {clerkRole ? (
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              disabled={sBatches.length === 0}
+                              onClick={() =>
+                                setEditStockForSupply({
+                                  supply: s,
+                                  batches: sBatches,
+                                  usableQty,
+                                })
+                              }
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Edit stock
+                            </button>
+
+                            {canDispense && (
+                              <button
+                                type="button"
+                                disabled={usableQty <= 0}
+                                onClick={() => setDispenseForSupply(s)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Plus className="h-3.5 w-3.5" /> Dispense (FEFO)
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400">View only</span>
+                        )}
+                      </td>
+                    </tr>
+                  ),
+                )}
+
+                {filteredSupplies.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-8 text-center text-sm text-slate-500">
+                      No supply items match your current filter.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
       )}
-      {nurseRole && <NurseVitalsModal patient={vitalsFor} onClose={() => setVitalsFor(null)} />}
-      {bhwRole && (
-        <>
-          <BhwEditDetailsModal patient={editDetailsFor} onClose={() => setEditDetailsFor(null)} />
-          <BhwQueueIntakeModal patient={queueFor} onClose={() => setQueueFor(null)} />
-        </>
+
+      {/* TAB 2: FEFO BATCHES */}
+      {tab === 'batches' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Batch #</th>
+                  <th className="px-4 py-3.5">Medicine</th>
+                  <th className="px-4 py-3.5">Expiration</th>
+                  <th className="px-4 py-3.5">On Hand</th>
+                  <th className="px-4 py-3.5">Batch Status</th>
+                  <th className="px-5 py-3.5 text-right">Adjustment</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {batches
+                  .slice()
+                  .sort((a, b) => a.expiration_date.localeCompare(b.expiration_date))
+                  .map((b) => {
+                    const s = supplies.find((x) => x.supply_id === b.supply_id)
+                    const expired = isExpired(b, today)
+                    const soon = !expired && b.quantity_on_hand > 0 && b.expiration_date <= soonCutoff
+
+                    return (
+                      <tr key={b.batch_id} className="transition hover:bg-indigo-50/40">
+                        <td className="px-5 py-3.5 font-mono text-xs font-bold text-indigo-deep">
+                          {b.batch_number}
+                          <span className="block text-[10px] font-normal text-slate-400">{b.batch_id}</span>
+                        </td>
+                        <td className="px-4 py-3.5 font-semibold text-slate-800">
+                          {s?.item_name || b.supply_id}
+                        </td>
+                        <td className="px-4 py-3.5 text-xs font-semibold text-slate-700">
+                          {fmtDate(b.expiration_date)}
+                        </td>
+                        <td className="px-4 py-3.5 font-extrabold text-ink">{b.quantity_on_hand}</td>
+                        <td className="px-4 py-3.5">
+                          {expired ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                              <ShieldAlert className="h-3 w-3" /> Expired
+                            </span>
+                          ) : soon ? (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                              <Clock className="h-3 w-3" /> Expiring soon
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                              Active
+                            </span>
+                          )}
+                        </td>
+                        <td className="px-5 py-3.5 text-right">
+                          {canAdjust ? (
+                            <button
+                              type="button"
+                              onClick={() => setAdjustForBatch(b)}
+                              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                            >
+                              Adjust stock
+                            </button>
+                          ) : (
+                            <span className="text-xs text-slate-400">—</span>
+                          )}
+                        </td>
+                      </tr>
+                    )
+                  })}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 3: DISPENSING LOG */}
+      {tab === 'dispensing' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Transaction</th>
+                  <th className="px-4 py-3.5">Medicine &amp; Batch</th>
+                  <th className="px-4 py-3.5">Qty</th>
+                  <th className="px-4 py-3.5">Patient / Instructions</th>
+                  <th className="px-5 py-3.5">Dispensed By</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {dispensing.map((d) => {
+                  const s = supplies.find((x) => x.supply_id === d.supply_id)
+                  const b = batches.find((x) => x.batch_id === d.batch_id)
+                  return (
+                    <tr key={d.transaction_id} className="hover:bg-slate-50/60">
+                      <td className="px-5 py-3.5 font-mono text-xs font-bold text-indigo-deep">
+                        {d.transaction_id}
+                        <span className="block text-[10px] font-normal text-slate-400">
+                          {fmtDate(d.dispensed_at)}
+                        </span>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs">
+                        <p className="font-bold text-slate-800">{s?.item_name || d.supply_id}</p>
+                        <p className="text-slate-500">Batch {b?.batch_number || d.batch_id}</p>
+                      </td>
+                      <td className="px-4 py-3.5 font-extrabold text-emerald-700">
+                        -{d.quantity_dispensed}
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        <p className="font-semibold text-slate-700">
+                          {d.patient_id ? patientNameById.get(d.patient_id) || d.patient_id : 'Walk-in / General'}
+                        </p>
+                        {d.dosage_instructions && (
+                          <p className="text-slate-500">{d.dosage_instructions}</p>
+                        )}
+                      </td>
+                      <td className="px-5 py-3.5 text-xs font-medium text-slate-600">
+                        {userName(d.dispensed_by)}
+                      </td>
+                    </tr>
+                  )
+                })}
+                {dispensing.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-sm text-slate-500">
+                      No dispensing records yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* TAB 4: STOCK ADJUSTMENTS */}
+      {tab === 'adjustments' && (
+        <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm">
+              <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-extrabold uppercase tracking-wider text-slate-500">
+                <tr>
+                  <th className="px-5 py-3.5">Adjustment ID</th>
+                  <th className="px-4 py-3.5">Batch</th>
+                  <th className="px-4 py-3.5">Prev → New</th>
+                  <th className="px-4 py-3.5">Reason &amp; Note</th>
+                  <th className="px-5 py-3.5">Staff</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100">
+                {adjustments.map((a) => (
+                  <tr key={a.adjustment_id} className="hover:bg-slate-50/60">
+                    <td className="px-5 py-3.5 font-mono text-xs font-bold text-indigo-deep">
+                      {a.adjustment_id}
+                      <span className="block text-[10px] font-normal text-slate-400">
+                        {fmtDate(a.adjusted_at)}
+                      </span>
+                    </td>
+                    <td className="px-4 py-3.5 font-mono text-xs text-slate-700">{a.batch_id}</td>
+                    <td className="px-4 py-3.5 text-xs font-bold text-ink">
+                      {a.previous_qty} → {a.adjusted_qty}
+                    </td>
+                    <td className="px-4 py-3.5 text-xs text-slate-600">
+                      <p className="font-bold text-slate-700">{a.reason}</p>
+                      {a.note && <p className="text-slate-500">{a.note}</p>}
+                    </td>
+                    <td className="px-5 py-3.5 text-xs font-medium text-slate-600">
+                      {userName(a.adjusted_by)}
+                    </td>
+                  </tr>
+                ))}
+                {adjustments.length === 0 && (
+                  <tr>
+                    <td colSpan={5} className="p-8 text-center text-sm text-slate-500">
+                      No stock adjustments recorded yet.
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+        </section>
+      )}
+
+      {/* Receive Batch Modal */}
+      {canReceive && (
+        <ReceiveBatchModal
+          open={receiveOpen}
+          onClose={() => setReceiveOpen(false)}
+          supplies={supplies}
+          onSubmit={(payload) => {
+            receiveBatch(payload)
+            setReceiveOpen(false)
+          }}
+        />
+      )}
+
+      {/* Edit Stock Modal (Administrative Clerk) */}
+      {canAdjust && editStockForSupply && (
+        <EditStockModal
+          entry={editStockForSupply}
+          onClose={() => setEditStockForSupply(null)}
+          onConfirm={(payload) => {
+            adjustStock(payload)
+            setEditStockForSupply(null)
+          }}
+        />
+      )}
+
+      {/* FEFO Dispense Modal (Administrative Clerk) */}
+      {canDispense && dispenseForSupply && (
+        <DispenseFefoModal
+          supply={dispenseForSupply}
+          batches={batches}
+          patients={patients}
+          onClose={() => setDispenseForSupply(null)}
+          onConfirm={(payload) => {
+            const res = dispense(payload)
+            if (res.ok) setDispenseForSupply(null)
+            return res
+          }}
+        />
+      )}
+
+      {/* Batch Stock Adjustment Modal */}
+      {canAdjust && adjustForBatch && (
+        <AdjustStockModal
+          batch={adjustForBatch}
+          supply={supplies.find((s) => s.supply_id === adjustForBatch.supply_id)}
+          onClose={() => setAdjustForBatch(null)}
+          onConfirm={(payload) => {
+            adjustStock(payload)
+            setAdjustForBatch(null)
+          }}
+        />
       )}
     </div>
   )
 }
 
-function DoctorDiagnosisModal({ patient, onClose }) {
-  const { addVisit, updateVisit, visits, user } = useWorkspace()
-  const [f, setF] = useState({
-    diagnosis: '',
-    clinical_notes: '',
-    prescription_notes: '',
-  })
-
-  const waitingVisit = useMemo(
-    () =>
-      patient
-        ? visits.find((v) => v.patient_id === patient.patient_id && v.queue_status === 'waiting') || null
-        : null,
-    [patient, visits],
+function EditStockModal({ entry, onClose, onConfirm }) {
+  const { supply, batches: itemBatches, usableQty } = entry
+  const sortedBatches = useMemo(
+    () => itemBatches.slice().sort((a, b) => a.expiration_date.localeCompare(b.expiration_date)),
+    [itemBatches],
   )
+
+  const [selectedBatchId, setSelectedBatchId] = useState(sortedBatches[0]?.batch_id || '')
+  const [qty, setQty] = useState(sortedBatches[0]?.quantity_on_hand ?? 0)
+  const [reason, setReason] = useState('Physical count reconciliation')
+  const [note, setNote] = useState('')
 
   useEffect(() => {
-    if (!patient) return
-    setF({
-      diagnosis: waitingVisit?.diagnosis || '',
-      clinical_notes: waitingVisit?.clinical_notes || '',
-      prescription_notes: waitingVisit?.prescription_notes || '',
-    })
-  }, [patient, waitingVisit])
+    const first = sortedBatches[0]
+    if (!first) return
+    setSelectedBatchId(first.batch_id)
+    setQty(first.quantity_on_hand)
+  }, [sortedBatches])
 
-  if (!patient || !isDoctor(user)) return null
-
-  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
-
-  const save = (e) => {
-    e.preventDefault()
-    const payload = {
-      diagnosis: f.diagnosis.trim(),
-      clinical_notes: f.clinical_notes.trim(),
-      prescription_notes: f.prescription_notes.trim(),
-    }
-    if (waitingVisit) {
-      updateVisit(waitingVisit.visit_id, payload, true)
-    } else {
-      addVisit(patient.patient_id, {
-        ...payload,
-        purpose_of_visit: 'Clinical Diagnosis',
-      })
-    }
-    onClose()
-  }
-
-  return (
-    <Modal open onClose={onClose} width="max-w-lg" label="Add diagnosis">
-      <form onSubmit={save}>
-        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          {user?.role || 'Doctor'} · Clinical Assessment
-        </p>
-        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
-          Add diagnosis · {patient.first_name} {patient.last_name}
-        </h2>
-        <p className="text-sm text-slate-500">
-          Record diagnosis, clinical notes, and prescription notes for {patient.patient_id}.
-        </p>
-
-        <div className="mt-4 space-y-3.5">
-          <div>
-            <label className="label">Diagnosis *</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., Essential Hypertension (Stage 1)"
-              value={f.diagnosis}
-              onChange={set('diagnosis')}
-              required
-            />
-          </div>
-
-          <div>
-            <label className="label">Clinical Notes</label>
-            <textarea
-              rows={3}
-              className="input"
-              placeholder="Physical exam findings, assessment, and clinical observations..."
-              value={f.clinical_notes}
-              onChange={set('clinical_notes')}
-            />
-          </div>
-
-          <div>
-            <label className="label">Prescription Notes</label>
-            <textarea
-              rows={3}
-              className="input"
-              placeholder="Treatment regimen, dosage instructions, lifestyle advice, and follow-up schedule..."
-              value={f.prescription_notes}
-              onChange={set('prescription_notes')}
-            />
-          </div>
-        </div>
-
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="btn-ghost">
-            Cancel
-          </button>
-          <button type="submit" className="btn-dark py-2">
-            Save diagnosis
-          </button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-function BhwQueueIntakeModal({ patient, onClose }) {
-  const { enqueuePatient, patients, user } = useWorkspace()
-  const [templateId, setTemplateId] = useState('bp_check')
-  const [purpose, setPurpose] = useState('BP Check')
-  const [priority, setPriority] = useState('routine')
-  const [notes, setNotes] = useState('')
-  const [bp, setBp] = useState('')
-  const [temp, setTemp] = useState('')
-
-  useEffect(() => {
-    if (!patient) return
-    const tpl = BHW_TEMPLATES[0]
-    setTemplateId(tpl.id)
-    setPurpose(tpl.purpose)
-    setPriority(tpl.priority)
-    setNotes('')
-    setBp('')
-    setTemp('')
-  }, [patient])
-
-  if (!patient || !isBhw(user) || isNurse(user) || isDoctor(user)) return null
-
-  const applyTemplate = (tpl) => {
-    setTemplateId(tpl.id)
-    setPurpose(tpl.purpose)
-    setPriority(tpl.priority)
-    if (!notes) setNotes(tpl.prompt)
-  }
-
-  const duplicates = findSimilarPatients(patients, patient).filter(
-    (m) => m.patient.patient_id !== patient.patient_id,
-  )
+  const activeBatch =
+    sortedBatches.find((b) => b.batch_id === selectedBatchId) || sortedBatches[0] || null
 
   const submit = (e) => {
     e.preventDefault()
-    enqueuePatient(patient.patient_id, {
-      purpose_of_visit: purpose,
-      priority,
-      chief_complaint: notes,
-      vitals_json: {
-        ...(bp.trim() ? { bp: bp.trim() } : {}),
-        ...(temp.trim() ? { temp: temp.trim() } : {}),
-      },
+    if (!activeBatch || Number(qty) < 0) return
+    onConfirm({
+      batch_id: activeBatch.batch_id,
+      adjusted_qty: Number(qty),
+      reason,
+      note: note.trim(),
     })
-    onClose()
   }
 
   return (
-    <Modal open onClose={onClose} width="max-w-lg" label="Add patient to triage queue">
+    <Modal open onClose={onClose} width="max-w-md" label="Edit stock quantity">
       <form onSubmit={submit}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          BHW Triage &amp; Quick Intake
+          Administrative Clerk · Edit Stock
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
-          Add to Queue · {patient.first_name} {patient.last_name}
+          Edit stock · {supply.item_name}
         </h2>
         <p className="text-sm text-slate-500">
-          Select a structured BHW workflow template to queue {patient.patient_id} for the Nurse &amp; Doctor.
+          Total usable stock: <b>{usableQty}</b> {supply.unit || 'units'}
         </p>
 
-        {duplicates.length > 0 && (
-          <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <div>
-              <p className="font-bold">Possible duplicate profile detected</p>
-              <p className="mt-0.5">
-                Matches {duplicates[0].patient.first_name} {duplicates[0].patient.last_name} (
-                {duplicates[0].patient.patient_id}) on {duplicates[0].reasons.join(', ')}. Verify before queuing.
-              </p>
-            </div>
-          </div>
-        )}
-
-        <div className="mt-4">
-          <label className="label">BHW Quick-Entry Template</label>
-          <div className="grid grid-cols-2 gap-2">
-            {BHW_TEMPLATES.map((tpl) => (
-              <button
-                key={tpl.id}
-                type="button"
-                onClick={() => applyTemplate(tpl)}
-                className={`rounded-xl border px-3 py-2 text-left text-xs font-bold transition ${
-                  templateId === tpl.id
-                    ? 'border-indigo-600 bg-indigo-50 text-indigo-deep'
-                    : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50'
-                }`}
-              >
-                {tpl.label}
-              </button>
-            ))}
-          </div>
-        </div>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+        <div className="mt-4 space-y-3">
           <div>
-            <label className="label">Visit Purpose Tag *</label>
-            <input
-              type="text"
-              list="bhw-purposes"
-              className="input"
-              value={purpose}
-              onChange={(e) => setPurpose(e.target.value)}
-              required
-            />
-            <datalist id="bhw-purposes">
-              <option value="BP Check" />
-              <option value="Prenatal" />
-              <option value="Immunization" />
-              <option value="Follow-up" />
-              {VISIT_PURPOSES.map((p) => (
-                <option key={p} value={p} />
-              ))}
-            </datalist>
-          </div>
-
-          <div>
-            <label className="label">Triage Priority *</label>
+            <label className="label">Batch to Edit (FEFO order)</label>
             <select
               className="input"
-              value={priority}
-              onChange={(e) => setPriority(e.target.value)}
+              value={activeBatch?.batch_id || ''}
+              onChange={(e) => {
+                const nextId = e.target.value
+                setSelectedBatchId(nextId)
+                const found = sortedBatches.find((b) => b.batch_id === nextId)
+                if (found) setQty(found.quantity_on_hand)
+              }}
             >
-              <option value="routine">Routine</option>
-              <option value="priority">Priority (Prenatal / Pedia / Senior)</option>
-              <option value="urgent">Urgent (Immediate attention)</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="label">Initial BP (optional)</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., 120/80"
-              value={bp}
-              onChange={(e) => setBp(e.target.value)}
-            />
-          </div>
-
-          <div>
-            <label className="label">Initial Temp °C (optional)</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., 36.7"
-              value={temp}
-              onChange={(e) => setTemp(e.target.value)}
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="label">Reason / BHW Intake Notes *</label>
-            <textarea
-              rows={2}
-              className="input"
-              placeholder="Brief reason for visit or outreach notes..."
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              required
-            />
-          </div>
-        </div>
-
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="btn-ghost">
-            Cancel
-          </button>
-          <button type="submit" className="btn-dark py-2">
-            Add to Queue
-          </button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-function BhwEditDetailsModal({ patient, onClose }) {
-  const { updatePatient, visits, patients, user } = useWorkspace()
-  const [f, setF] = useState({
-    first_name: '',
-    last_name: '',
-    gender: '',
-    dob: '',
-    contact_number: '',
-    address: '',
-  })
-
-  useEffect(() => {
-    if (!patient) return
-    setF({
-      first_name: patient.first_name || '',
-      last_name: patient.last_name || '',
-      gender: patient.gender || '',
-      dob: patient.dob || '',
-      contact_number: patient.contact_number || '',
-      address: patient.address || DEFAULT_ADDRESS,
-    })
-  }, [patient])
-
-  if (!patient || !isBhw(user) || isNurse(user) || isDoctor(user)) return null
-
-  const hasHistory = visits.some((v) => v.patient_id === patient.patient_id)
-  const isPriorPatient = hasHistory || patient.patient_type === 'returning'
-  if (!isPriorPatient) return null
-
-  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
-
-  const potentialDuplicates = findSimilarPatients(patients, f).filter(
-    (m) => m.patient.patient_id !== patient.patient_id,
-  )
-
-  const save = (e) => {
-    e.preventDefault()
-    if (!isBhw(user) || isNurse(user) || isDoctor(user) || !isPriorPatient) return
-    updatePatient(patient.patient_id, f)
-    onClose()
-  }
-
-  return (
-    <Modal open onClose={onClose} width="max-w-lg" label="Edit patient details">
-      <form onSubmit={save}>
-        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          {user?.role} · Prior Patient Details
-        </p>
-        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
-          Edit details · {patient.first_name} {patient.last_name}
-        </h2>
-        <p className="text-sm text-slate-500">
-          Update demographics and contact information for {patient.patient_id}.
-        </p>
-
-        {potentialDuplicates.length > 0 && (
-          <div className="mt-3 flex items-start gap-2 rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs text-amber-900">
-            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-amber-600" />
-            <p>
-              Warning: Another chart ({potentialDuplicates[0].patient.first_name}{' '}
-              {potentialDuplicates[0].patient.last_name}, {potentialDuplicates[0].patient.patient_id}) matches{' '}
-              {potentialDuplicates[0].reasons.join(', ')}.
-            </p>
-          </div>
-        )}
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div>
-            <label className="label">First name</label>
-            <input type="text" className="input" value={f.first_name} onChange={set('first_name')} required />
-          </div>
-
-          <div>
-            <label className="label">Last name</label>
-            <input type="text" className="input" value={f.last_name} onChange={set('last_name')} required />
-          </div>
-
-          <div>
-            <label className="label">Gender</label>
-            <select className="input" value={f.gender} onChange={set('gender')}>
-              <option value="">Select gender</option>
-              <option value="Female">Female</option>
-              <option value="Male">Male</option>
-            </select>
-          </div>
-
-          <div>
-            <label className="label">Date of Birth</label>
-            <input type="date" className="input" value={f.dob} onChange={set('dob')} />
-          </div>
-
-          <div>
-            <label className="label">Contact Number</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., 09171234501"
-              value={f.contact_number}
-              onChange={set('contact_number')}
-            />
-          </div>
-
-          <div>
-            <label className="label">Address</label>
-            <input
-              type="text"
-              className="input"
-              placeholder={DEFAULT_ADDRESS}
-              value={f.address}
-              onChange={set('address')}
-            />
-          </div>
-        </div>
-
-        <div className="mt-5 flex justify-end gap-2">
-          <button type="button" onClick={onClose} className="btn-ghost">
-            Cancel
-          </button>
-          <button type="submit" className="btn-dark py-2">
-            Save details
-          </button>
-        </div>
-      </form>
-    </Modal>
-  )
-}
-
-function NurseVitalsModal({ patient, onClose }) {
-  const { recordVitals, visits, user } = useWorkspace()
-  const [f, setF] = useState({
-    purpose_of_visit: VISIT_PURPOSES[0] || 'General consultation',
-    bp: '',
-    temp: '',
-    weight: '',
-    pulse: '',
-    chief_complaint: '',
-  })
-
-  useEffect(() => {
-    if (!patient) return
-    const waiting = visits.find((v) => v.patient_id === patient.patient_id && v.queue_status === 'waiting')
-    const vj = waiting?.vitals_json || {}
-    setF({
-      purpose_of_visit: waiting?.purpose_of_visit || VISIT_PURPOSES[0] || 'General consultation',
-      bp: vj.bp || '',
-      temp: vj.temp ?? '',
-      weight: vj.weight ?? '',
-      pulse: vj.pulse ?? '',
-      chief_complaint: waiting?.chief_complaint || '',
-    })
-  }, [patient, visits])
-
-  if (!patient || !isNurse(user) || isDoctor(user)) return null
-
-  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
-
-  const save = (e) => {
-    e.preventDefault()
-    if (!isNurse(user) || isDoctor(user)) return
-    recordVitals(patient.patient_id, f)
-    onClose()
-  }
-
-  return (
-    <Modal open onClose={onClose} width="max-w-lg" label="Add vitals">
-      <form onSubmit={save}>
-        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          {user?.role} · Vitals
-        </p>
-        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
-          Add vitals · {patient.first_name} {patient.last_name}
-        </h2>
-        <p className="text-sm text-slate-500">
-          Saved to {patient.patient_id}’s active queue / visit record for the attending doctor.
-        </p>
-
-        <div className="mt-4 grid gap-3 sm:grid-cols-2">
-          <div className="sm:col-span-2">
-            <label className="label">Purpose of visit</label>
-            <select className="input" value={f.purpose_of_visit} onChange={set('purpose_of_visit')}>
-              <option value="BP Check">BP Check</option>
-              <option value="Prenatal">Prenatal</option>
-              <option value="Immunization">Immunization</option>
-              <option value="Follow-up">Follow-up</option>
-              {VISIT_PURPOSES.map((p) => (
-                <option key={p} value={p}>
-                  {p}
+              {sortedBatches.map((b) => (
+                <option key={b.batch_id} value={b.batch_id}>
+                  {b.batch_number} · Exp {fmtDate(b.expiration_date)} ({b.quantity_on_hand} on hand)
                 </option>
               ))}
             </select>
           </div>
 
           <div>
-            <label className="label">Blood Pressure (BP)</label>
+            <label className="label">Updated Batch Quantity *</label>
             <input
-              type="text"
+              type="number"
+              min="0"
               className="input"
-              placeholder="e.g., 120/80"
-              value={f.bp}
-              onChange={set('bp')}
+              value={qty}
+              onChange={(e) => setQty(e.target.value)}
+              required
             />
           </div>
 
           <div>
-            <label className="label">Temperature (°C)</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., 36.8"
-              value={f.temp}
-              onChange={set('temp')}
-            />
+            <label className="label">Reason *</label>
+            <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
+              <option value="Physical count reconciliation">Physical count reconciliation</option>
+              <option value="Damaged / spoiled stock">Damaged / spoiled stock</option>
+              <option value="Expired batch removal">Expired batch removal</option>
+              <option value="Data entry correction">Data entry correction</option>
+            </select>
           </div>
 
           <div>
-            <label className="label">Weight (kg)</label>
+            <label className="label">Audit Note</label>
             <input
               type="text"
               className="input"
-              placeholder="e.g., 58"
-              value={f.weight}
-              onChange={set('weight')}
-            />
-          </div>
-
-          <div>
-            <label className="label">Pulse (bpm)</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., 78"
-              value={f.pulse}
-              onChange={set('pulse')}
-            />
-          </div>
-
-          <div className="sm:col-span-2">
-            <label className="label">Chief complaint</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., Fever for 2 days, headache"
-              value={f.chief_complaint}
-              onChange={set('chief_complaint')}
+              placeholder="Optional remarks for stock edit..."
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
             />
           </div>
         </div>
@@ -1061,7 +744,7 @@ function NurseVitalsModal({ patient, onClose }) {
             Cancel
           </button>
           <button type="submit" className="btn-dark py-2">
-            Save vitals
+            Save stock
           </button>
         </div>
       </form>
@@ -1069,379 +752,376 @@ function NurseVitalsModal({ patient, onClose }) {
   )
 }
 
-function Pending() {
-  return (
-    <span className="rounded bg-amber-100 px-1.5 py-0.5 text-[9px] font-bold uppercase text-amber-800">
-      Pending upload
-    </span>
-  )
-}
+function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
+  const [f, setF] = useState({
+    supply_id: '',
+    item_name: '',
+    category: 'Medicine',
+    medicine_type: 'Medicine',
+    dosage_form: '',
+    unit: 'tablet',
+    batch_number: '',
+    expiration_date: '',
+    quantity: '',
+  })
 
-function QueueBadge({ status, order, purpose, priority }) {
-  if (status === 'waiting') {
-    const tone = PRIORITY_STYLES[priority] || PRIORITY_STYLES.routine
-    return (
-      <span className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ${tone}`}>
-        <Clock className="h-3 w-3" />
-        {order ? `#${order}` : 'Queued'}
-        {purpose ? ` · ${purpose}` : ''}
-      </span>
-    )
+  useEffect(() => {
+    if (!open) return
+    setF({
+      supply_id: '',
+      item_name: '',
+      category: 'Medicine',
+      medicine_type: 'Medicine',
+      dosage_form: '',
+      unit: 'tablet',
+      batch_number: '',
+      expiration_date: '',
+      quantity: '',
+    })
+  }, [open])
+
+  if (!open) return null
+
+  const set = (k) => (e) => {
+    const val = e.target.value
+    setF((prev) => ({
+      ...prev,
+      [k]: val,
+      ...(k === 'category' ? { medicine_type: val } : {}),
+    }))
   }
+
+  const submit = (e) => {
+    e.preventDefault()
+    if (
+      !f.item_name.trim() ||
+      !f.batch_number.trim() ||
+      !f.expiration_date ||
+      Number(f.quantity) <= 0
+    ) {
+      return
+    }
+    const matched = supplies.find(
+      (s) => s.item_name.toLowerCase() === f.item_name.trim().toLowerCase(),
+    )
+    onSubmit({
+      ...f,
+      supply_id: matched?.supply_id || '',
+      item_name: f.item_name.trim(),
+      category: f.category.trim() || 'Medicine',
+      medicine_type: f.category.trim() || 'Medicine',
+    })
+  }
+
   return (
-    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-      <CheckCircle2 className="h-3 w-3" /> Done
-    </span>
+    <Modal open onClose={onClose} width="max-w-lg" label="Receive stock batch">
+      <form onSubmit={submit}>
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          Administrative Clerk · Stock Intake
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">Receive Medicine Batch</h2>
+        <p className="text-sm text-slate-500">
+          Add a new batch with expiration date for automatic FEFO prioritization.
+        </p>
+
+        <div className="mt-4 grid gap-3 sm:grid-cols-2">
+          <div className="sm:col-span-2">
+            <label className="label">Medicine / Item Name *</label>
+            <input
+              type="text"
+              list="care-sync-items"
+              className="input"
+              placeholder="e.g., Paracetamol 500 mg or Amoxicillin 500 mg"
+              value={f.item_name}
+              onChange={set('item_name')}
+              required
+            />
+            <datalist id="care-sync-items">
+              {supplies.map((s) => (
+                <option key={s.supply_id} value={s.item_name} />
+              ))}
+            </datalist>
+          </div>
+
+          <div>
+            <label className="label">Category *</label>
+            <input
+              type="text"
+              list="care-sync-categories"
+              className="input"
+              placeholder="e.g., Medicine, Vaccine, Consumable"
+              value={f.category}
+              onChange={set('category')}
+              required
+            />
+            <datalist id="care-sync-categories">
+              <option value="Medicine" />
+              <option value="Vaccine" />
+              <option value="Consumable" />
+              <option value="Medical Supply" />
+            </datalist>
+          </div>
+
+          <div>
+            <label className="label">Dosage Form / Unit</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="e.g., Tablet / Capsule / Vial"
+              value={f.dosage_form}
+              onChange={set('dosage_form')}
+            />
+          </div>
+
+          <div>
+            <label className="label">Batch Number *</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="e.g., BATCH-2026-A1"
+              value={f.batch_number}
+              onChange={set('batch_number')}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="label">Expiration Date *</label>
+            <input
+              type="date"
+              className="input"
+              value={f.expiration_date}
+              onChange={set('expiration_date')}
+              required
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="label">Quantity Received *</label>
+            <input
+              type="number"
+              min="1"
+              className="input"
+              placeholder="e.g., 100"
+              value={f.quantity}
+              onChange={set('quantity')}
+              required
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" className="btn-dark py-2">
+            Save batch
+          </button>
+        </div>
+      </form>
+    </Modal>
   )
 }
 
-function PatientChart({
-  patient,
-  queueInfo,
-  onAddDiagnosis,
-  onAddVitals,
-  onEditDetails,
-  onOpenQueueModal,
-  onMarkDone,
-}) {
-  const { visits, user } = useWorkspace()
-  const history = useMemo(
-    () =>
-      visits
-        .filter((v) => v.patient_id === patient.patient_id)
-        .sort((a, b) => (b.visit_date || '').localeCompare(a.visit_date || '')),
-    [visits, patient.patient_id],
+function DispenseFefoModal({ supply, batches, patients, onClose, onConfirm }) {
+  const [qty, setQty] = useState(1)
+  const [patientId, setPatientId] = useState('')
+  const [instructions, setInstructions] = useState('')
+  const [error, setError] = useState('')
+
+  const preview = useMemo(
+    () => planFefo(batches, supply.supply_id, Math.max(1, Number(qty) || 1), todayISO()),
+    [batches, supply.supply_id, qty],
   )
 
-  const doctorRole = isDoctor(user) && !isNurse(user) && !isBhw(user)
-  const nurseRole = isNurse(user) && !isDoctor(user) && !isBhw(user)
-  const bhwRole = isBhw(user) && !isNurse(user) && !isDoctor(user)
-  const canViewHistory = doctorRole
-  const age = calcAge(patient.dob)
-
-  const isReturning = history.length >= 1 || patient.patient_type === 'returning'
-  const canBhwEditPrior = bhwRole && isReturning
-  const hasWaitingVisit = history.some((v) => v.queue_status === 'waiting')
-  const latestWithVitals = history.find((v) => v.vitals_json && Object.keys(v.vitals_json).length > 0)
-  const latestCompleted = history.find((v) => v.queue_status !== 'waiting') || history[0]
-  const priorDiagnoses = history
-    .slice(1)
-    .filter((v) => v.diagnosis && String(v.diagnosis).trim().length > 0)
+  const submit = (e) => {
+    e.preventDefault()
+    const numQty = Number(qty)
+    if (!numQty || numQty <= 0) {
+      setError('Enter a valid quantity greater than 0.')
+      return
+    }
+    const res = onConfirm({
+      supply_id: supply.supply_id,
+      dosage_form: supply.dosage_form || null,
+      dosage_instructions: instructions.trim(),
+      quantity: numQty,
+      patient_id: patientId || null,
+    })
+    if (!res?.ok) {
+      setError(`Insufficient usable stock. Available: ${res?.available ?? preview.available}`)
+    }
+  }
 
   return (
-    <section className="card rise overflow-hidden border border-indigo-100 shadow-md">
-      <div className="border-b border-slate-200/80 bg-gradient-to-r from-indigo-50/90 via-white to-sky-50/70 px-7 pt-6 pb-6">
-        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-indigo-100/80 pb-4">
-          <div className="flex items-center gap-2">
-            <span className="tracked text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
-              Patient Clinical Chart
-            </span>
-            <span
-              className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
-                patient.sync_status === 'pending'
-                  ? 'bg-amber-100 text-amber-800'
-                  : 'bg-emerald-50 text-emerald-700'
-              }`}
-            >
-              {patient.sync_status === 'pending' ? 'Pending upload' : 'Synced'}
-            </span>
-          </div>
-          <span className="font-mono text-xs font-bold text-slate-500">
-            Record ID: <b className="text-indigo-deep">{patient.patient_id}</b>
-          </span>
-        </div>
+    <Modal open onClose={onClose} width="max-w-lg" label="Dispense medicine using FEFO">
+      <form onSubmit={submit}>
+        <p className="tracked text-[10px] font-bold uppercase text-emerald-600">
+          Administrative Clerk · First-Expired, First-Out (FEFO)
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Dispense · {supply.item_name}
+        </h2>
+        <p className="text-sm text-slate-500">
+          Earliest non-expired batches are allocated automatically before later batches.
+        </p>
 
-        <div className="mt-5 flex flex-wrap items-center justify-between gap-4">
-          <div className="flex min-w-0 flex-1 flex-wrap items-center gap-4">
-            <span className="grid h-16 w-16 shrink-0 place-items-center rounded-2xl bg-gradient-to-br from-indigo-500 to-violet-600 text-xl font-extrabold text-white shadow-sm">
-              {initials(`${patient.first_name} ${patient.last_name}`)}
-            </span>
+        <div className="mt-4 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label">Quantity ({supply.unit || 'units'}) *</label>
+              <input
+                type="number"
+                min="1"
+                className="input"
+                value={qty}
+                onChange={(e) => {
+                  setError('')
+                  setQty(e.target.value)
+                }}
+                required
+              />
+            </div>
 
-            <div className="min-w-0">
-              <div className="flex flex-wrap items-center gap-2.5">
-                <h2 className="text-3xl font-extrabold tracking-tight text-indigo-deep">
-                  {patient.first_name} {patient.last_name}
-                </h2>
-                <span className="rounded-full bg-indigo-100/80 px-3 py-1 text-xs font-bold text-indigo-800">
-                  {isReturning ? 'Returning · Prior History' : 'First-Time Patient'}
-                </span>
-                {queueInfo && (
-                  <QueueBadge
-                    status="waiting"
-                    order={queueInfo.order}
-                    purpose={queueInfo.visit?.purpose_of_visit}
-                    priority={queueInfo.visit?.priority}
-                  />
-                )}
-              </div>
-              <p className="mt-1 font-mono text-sm font-bold text-indigo-600">{patient.patient_id}</p>
+            <div>
+              <label className="label">Patient (optional)</label>
+              <select
+                className="input"
+                value={patientId}
+                onChange={(e) => setPatientId(e.target.value)}
+              >
+                <option value="">General / Unlinked</option>
+                {patients.map((p) => (
+                  <option key={p.patient_id} value={p.patient_id}>
+                    {p.first_name} {p.last_name} ({p.patient_id})
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
-          {bhwRole && (
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenQueueModal}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
-              >
-                <ListPlus className="h-4 w-4" />
-                {hasWaitingVisit ? 'Update Triage' : 'Add to Queue'}
-              </button>
-            </div>
-          )}
+          <div>
+            <label className="label">Dosage / Dispensing Instructions</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="e.g., 1 tablet every 8 hours after meals for 3 days"
+              value={instructions}
+              onChange={(e) => setInstructions(e.target.value)}
+            />
+          </div>
 
-          {nurseRole && (
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onAddVitals}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
-              >
-                <Thermometer className="h-4 w-4" /> Add vitals
-              </button>
-            </div>
-          )}
-
-          {doctorRole && (
-            <div className="ml-auto flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={onAddDiagnosis}
-                className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-5 py-3 text-sm font-bold text-white shadow-md shadow-indigo-900/20 transition hover:brightness-110"
-              >
-                <Stethoscope className="h-4 w-4" /> Add diagnosis
-              </button>
-              {hasWaitingVisit && (
-                <button
-                  type="button"
-                  onClick={onMarkDone}
-                  className="inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-3 text-sm font-bold text-white shadow-md shadow-emerald-900/20 transition hover:bg-emerald-700"
-                >
-                  <CheckCircle2 className="h-4 w-4" /> Mark as Done
-                </button>
-              )}
-            </div>
-          )}
-        </div>
-
-        <div className="mt-5 grid gap-2.5 sm:grid-cols-2">
-          <div className="rounded-xl border border-indigo-100 bg-white px-4 py-3 text-xs">
-            <p className="tracked text-[10px] font-bold uppercase text-indigo-500">Active Triage / Care Note</p>
-            <p className="mt-1 font-semibold text-slate-700">
-              {queueInfo?.visit
-                ? `${queueInfo.visit.purpose_of_visit}${
-                    queueInfo.visit.chief_complaint ? ` — ${queueInfo.visit.chief_complaint}` : ''
-                  }`
-                : 'Not currently in waiting queue'}
+          <div className="rounded-xl border border-indigo-100 bg-indigo-50/50 p-3.5 text-xs">
+            <p className="font-extrabold uppercase tracking-wider text-indigo-700">
+              FEFO Batch Allocation Preview ({preview.available} usable available)
             </p>
-          </div>
-          <div className="rounded-xl border border-indigo-100 bg-white px-4 py-3 text-xs">
-            <p className="tracked text-[10px] font-bold uppercase text-indigo-500">Last Visit Summary</p>
-            <p className="mt-1 font-semibold text-slate-700">
-              {latestCompleted
-                ? `${fmtDate(latestCompleted.visit_date)} · ${latestCompleted.purpose_of_visit || 'Visit'}${
-                    latestCompleted.diagnosis ? ` (${latestCompleted.diagnosis})` : ''
-                  }`
-                : 'No prior visit recorded'}
-            </p>
-          </div>
-        </div>
-
-        <div className="mt-4 rounded-2xl border border-indigo-100/90 bg-slate-50/70 p-5">
-          <div className="flex items-center justify-between gap-2">
-            <p className="tracked text-[10px] font-bold uppercase text-indigo-900/60">
-              Patient details
-            </p>
-            {canBhwEditPrior && (
-              <button
-                type="button"
-                onClick={onEditDetails}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-indigo-200 bg-white px-3 py-1.5 text-xs font-bold text-indigo-deep shadow-xs transition hover:bg-indigo-50"
-              >
-                <Pencil className="h-3.5 w-3.5" /> Edit details
-              </button>
+            {preview.ok ? (
+              <ul className="mt-2 space-y-1">
+                {preview.allocations.map((a) => (
+                  <li key={a.batch.batch_id} className="flex items-center justify-between font-semibold text-slate-700">
+                    <span>
+                      Batch <b>{a.batch.batch_number}</b> · Exp {fmtDate(a.batch.expiration_date)}
+                    </span>
+                    <span className="text-emerald-700">Take {a.quantity}</span>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="mt-1.5 font-semibold text-rose-600">
+                Requested quantity exceeds usable non-expired stock ({preview.available} available).
+              </p>
             )}
           </div>
-          <dl className="mt-3 space-y-2.5 text-sm">
-            <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-slate-100 bg-white px-4 py-2.5">
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">Gender</dt>
-              <dd className="font-bold text-indigo-deep">{patient.gender || 'Not recorded'}</dd>
-            </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-slate-100 bg-white px-4 py-2.5">
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">Date of Birth</dt>
-              <dd className="font-bold text-indigo-deep">{fmtLongDate(patient.dob)}</dd>
-            </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-slate-100 bg-white px-4 py-2.5">
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">Age</dt>
-              <dd className="font-bold text-indigo-deep">
-                {age != null ? `${age} yrs` : 'Not recorded'}
-              </dd>
-            </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-slate-100 bg-white px-4 py-2.5">
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">Contact Number</dt>
-              <dd className="font-bold text-indigo-deep">{patient.contact_number || 'Not recorded'}</dd>
-            </div>
-            <div className="flex flex-wrap items-baseline justify-between gap-2 rounded-xl border border-slate-100 bg-white px-4 py-2.5">
-              <dt className="text-xs font-bold uppercase tracking-wide text-slate-400">Address</dt>
-              <dd className="font-bold text-indigo-deep">{patient.address || 'Not recorded'}</dd>
-            </div>
-          </dl>
+
+          {error && <p className="text-xs font-bold text-rose-600">{error}</p>}
         </div>
 
-        {latestWithVitals && (
-          <div className="mt-3 flex flex-wrap items-center gap-2 rounded-xl border border-rose-100 bg-rose-50/50 px-4 py-2.5 text-xs">
-            <span className="mr-1 flex items-center gap-1.5 text-[10px] font-extrabold uppercase tracking-wider text-rose-600">
-              <Thermometer className="h-3.5 w-3.5" /> Latest Vitals ({fmtDate(latestWithVitals.visit_date)}):
-            </span>
-            {latestWithVitals.vitals_json.bp && <Vital k="BP" v={latestWithVitals.vitals_json.bp} />}
-            {latestWithVitals.vitals_json.temp && <Vital k="Temp" v={`${latestWithVitals.vitals_json.temp}°C`} />}
-            {latestWithVitals.vitals_json.weight && <Vital k="Wt" v={`${latestWithVitals.vitals_json.weight} kg`} />}
-            {latestWithVitals.vitals_json.pulse && <Vital k="Pulse" v={`${latestWithVitals.vitals_json.pulse} bpm`} />}
-          </div>
-        )}
-      </div>
-
-      <div className="p-7">
-        <div className="flex items-center justify-between">
-          <h3 className="text-sm font-extrabold uppercase tracking-wider text-slate-600">
-            Clinical Encounter History · {history.length}
-          </h3>
-          {!canViewHistory && (
-            <span className="flex items-center gap-1 rounded-full bg-slate-100 px-3 py-1 text-[11px] font-bold text-slate-500">
-              <EyeOff className="h-3.5 w-3.5" /> Clinical chart records restricted to Doctor
-            </span>
-          )}
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" disabled={!preview.ok} className="btn-dark py-2 disabled:opacity-40">
+            Confirm dispensing
+          </button>
         </div>
-
-        {canViewHistory && priorDiagnoses.length > 0 && (
-          <div className="mt-4 rounded-xl border border-indigo-100 bg-indigo-50/50 px-4 py-3 text-xs">
-            <p className="flex items-center gap-1.5 font-extrabold uppercase tracking-wider text-indigo-700">
-              <History className="h-3.5 w-3.5" /> Prior Diagnoses on Record ({priorDiagnoses.length})
-            </p>
-            <div className="mt-2 flex flex-wrap gap-2">
-              {priorDiagnoses.map((pv) => (
-                <span
-                  key={pv.visit_id}
-                  className="rounded-lg border border-indigo-200/80 bg-white px-2.5 py-1 font-semibold text-indigo-950"
-                >
-                  {fmtDate(pv.visit_date)}: <b>{pv.diagnosis}</b>
-                </span>
-              ))}
-            </div>
-          </div>
-        )}
-
-        {history.length === 0 && (
-          <p className="mt-4 rounded-xl border border-dashed border-slate-200 bg-slate-50 p-6 text-center text-sm text-slate-500">
-            No clinical encounters recorded yet.
-          </p>
-        )}
-
-        <ol className="relative mt-5 ml-1 space-y-5 border-l-2 border-indigo-100 pl-7">
-          {history.map((v, idx) => {
-            const isWaiting = v.queue_status === 'waiting'
-            const isPriorEncounter = idx > 0
-            return (
-              <li key={v.visit_id} className="relative">
-                <span
-                  className={`absolute -left-[35px] top-4 h-3.5 w-3.5 rounded-full border-2 border-white ring-2 ${
-                    isWaiting ? 'bg-sky-500 ring-sky-200' : 'bg-indigo-600 ring-indigo-100'
-                  }`}
-                />
-                <div
-                  className={`rounded-2xl border p-5 transition ${
-                    isWaiting ? 'border-sky-200 bg-sky-50/40' : 'border-slate-200/80 bg-slate-50/50'
-                  }`}
-                >
-                  <div className="flex flex-wrap items-center gap-2.5">
-                    <p className="text-base font-extrabold text-ink">{fmtDate(v.visit_date)}</p>
-                    <span className="rounded-lg bg-indigo-100/80 px-2.5 py-0.5 text-xs font-bold text-indigo-800">
-                      {v.purpose_of_visit}
-                    </span>
-                    {isPriorEncounter && (
-                      <span className="rounded-full bg-slate-200/80 px-2.5 py-0.5 text-[10px] font-bold uppercase text-slate-700">
-                        Prior Encounter
-                      </span>
-                    )}
-                    <QueueBadge
-                      status={v.queue_status || 'done'}
-                      order={isWaiting ? queueInfo?.order : undefined}
-                      priority={v.priority}
-                    />
-                    {v.sync_status === 'pending' && <Pending />}
-                    <span className="ml-auto text-xs font-medium text-slate-500">
-                      Attending: <b className="text-slate-700">{userName(v.attending_staff_id)}</b>
-                    </span>
-                  </div>
-
-                  {isWaiting && (
-                    <div className="mt-3 rounded-xl border border-sky-200 bg-white px-3.5 py-2.5">
-                      <span className="text-xs font-semibold text-sky-800">
-                        Patient is currently waiting in the clinical queue
-                        {v.chief_complaint ? ` · ${v.chief_complaint}` : '.'}
-                      </span>
-                    </div>
-                  )}
-
-                  {v.vitals_json && Object.keys(v.vitals_json).length > 0 && (
-                    <div className="mt-3.5 flex flex-wrap items-center gap-2 text-xs">
-                      <Thermometer className="h-4 w-4 shrink-0 text-rose-400" />
-                      {v.vitals_json.bp && <Vital k="BP" v={v.vitals_json.bp} />}
-                      {v.vitals_json.temp && <Vital k="Temp" v={`${v.vitals_json.temp}°C`} />}
-                      {v.vitals_json.weight && <Vital k="Wt" v={`${v.vitals_json.weight} kg`} />}
-                      {v.vitals_json.pulse && <Vital k="Pulse" v={`${v.vitals_json.pulse} bpm`} />}
-                    </div>
-                  )}
-
-                  {canViewHistory && (
-                    <div className="mt-3.5 space-y-2 text-sm text-slate-700">
-                      {v.chief_complaint && (
-                        <p>
-                          <b className="text-slate-900">Chief Complaint:</b> {v.chief_complaint}
-                        </p>
-                      )}
-                      {v.diagnosis && (
-                        <p className="flex items-start gap-1.5">
-                          <Stethoscope className="mt-0.5 h-4 w-4 shrink-0 text-indigo-600" />
-                          <span>
-                            <b className="text-slate-900">
-                              {isPriorEncounter ? 'Prior Diagnosis:' : 'Diagnosis:'}
-                            </b>{' '}
-                            {v.diagnosis}
-                          </span>
-                        </p>
-                      )}
-                      {v.clinical_notes && (
-                        <p className="flex items-start gap-1.5">
-                          <FileText className="mt-0.5 h-4 w-4 shrink-0 text-slate-500" />
-                          <span>
-                            <b className="text-slate-900">Clinical Notes:</b> {v.clinical_notes}
-                          </span>
-                        </p>
-                      )}
-                      {v.prescription_notes && (
-                        <p className="flex items-start gap-1.5 pt-0.5">
-                          <ClipboardList className="mt-0.5 h-4 w-4 shrink-0 text-indigo-500" />
-                          <span>
-                            <b className="text-slate-900">Prescription Notes:</b> {v.prescription_notes}
-                          </span>
-                        </p>
-                      )}
-                    </div>
-                  )}
-                </div>
-              </li>
-            )
-          })}
-        </ol>
-      </div>
-    </section>
+      </form>
+    </Modal>
   )
 }
 
-const Vital = ({ k, v }) => (
-  <span className="rounded-md bg-white px-2.5 py-1 ring-1 ring-slate-200">
-    <b className="text-slate-500">{k}</b> {v}
-  </span>
-)
+function AdjustStockModal({ batch, supply, onClose, onConfirm }) {
+  const [qty, setQty] = useState(batch.quantity_on_hand)
+  const [reason, setReason] = useState('Physical count reconciliation')
+  const [note, setNote] = useState('')
+
+  const submit = (e) => {
+    e.preventDefault()
+    if (Number(qty) < 0) return
+    onConfirm({
+      batch_id: batch.batch_id,
+      adjusted_qty: Number(qty),
+      reason,
+      note: note.trim(),
+    })
+  }
+
+  return (
+    <Modal open onClose={onClose} width="max-w-md" label="Adjust batch stock">
+      <form onSubmit={submit}>
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          Administrative Clerk · Stock Adjustment
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Adjust Batch · {batch.batch_number}
+        </h2>
+        <p className="text-sm text-slate-500">
+          {supply?.item_name || batch.supply_id} · Current on-hand: <b>{batch.quantity_on_hand}</b>
+        </p>
+
+        <div className="mt-4 space-y-3">
+          <div>
+            <label className="label">New Quantity On Hand *</label>
+            <input
+              type="number"
+              min="0"
+              className="input"
+              value={qty}
+              onChange={(e) => setQty(e.target.value)}
+              required
+            />
+          </div>
+
+          <div>
+            <label className="label">Reason *</label>
+            <select className="input" value={reason} onChange={(e) => setReason(e.target.value)}>
+              <option value="Physical count reconciliation">Physical count reconciliation</option>
+              <option value="Damaged / spoiled stock">Damaged / spoiled stock</option>
+              <option value="Expired batch removal">Expired batch removal</option>
+              <option value="Data entry correction">Data entry correction</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="label">Audit Note</label>
+            <input
+              type="text"
+              className="input"
+              placeholder="Optional remarks for audit log..."
+              value={note}
+              onChange={(e) => setNote(e.target.value)}
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" className="btn-dark py-2">
+            Save adjustment
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
