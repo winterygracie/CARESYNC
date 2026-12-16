@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import {
   Activity,
   AlertCircle,
+  ArrowLeft,
   CheckCircle2,
   ClipboardList,
   Clock,
@@ -10,18 +11,18 @@ import {
   ListPlus,
   Search,
   Stethoscope,
+  Thermometer,
   Trash2,
   UserCheck,
   UserPlus,
   Users,
 } from 'lucide-react'
 import Modal from '../components/Modal.jsx'
-import {
-  DEFAULT_ADDRESS,
-} from '../data/fixtures.js'
+import { DEFAULT_ADDRESS } from '../data/fixtures.js'
 import {
   findSimilarPatients,
   fmtDate,
+  initials,
   isBhw,
   isDoctor,
   isNurse,
@@ -56,6 +57,22 @@ const QUICK_TEMPLATES = [
     chief_complaint: 'Scheduled pediatric vaccination',
   },
 ]
+
+const calcAge = (dob) => {
+  if (!dob) return '—'
+  const birth = new Date(`${dob}T00:00:00`)
+  if (Number.isNaN(birth.getTime())) return '—'
+  const now = new Date()
+  let age = now.getFullYear() - birth.getFullYear()
+  const m = now.getMonth() - birth.getMonth()
+  if (m < 0 || (m === 0 && now.getDate() < birth.getDate())) {
+    age -= 1
+  }
+  return age >= 0 ? `${age} yrs` : '—'
+}
+
+const hasAnyVitals = (vit = {}) =>
+  Boolean(vit.bp || vit.temp || vit.pulse || vit.weight || vit.rr || vit.spo2)
 
 export default function Patients() {
   const {
@@ -134,8 +151,15 @@ export default function Patients() {
     if (!selectedPatient) return []
     return (visitsByPatient.get(selectedPatient.patient_id) || [])
       .slice()
-      .sort((a, b) => (b.queued_at || b.visit_date || '').localeCompare(a.queued_at || a.visit_date || ''))
+      .sort((a, b) =>
+        (b.queued_at || b.visit_date || '').localeCompare(a.queued_at || a.visit_date || ''),
+      )
   }, [selectedPatient, visitsByPatient])
+
+  const latestVitalsVisit = useMemo(
+    () => selectedVisits.find((v) => hasAnyVitals(v.vitals_json)) || null,
+    [selectedVisits],
+  )
 
   const waitingCount = waitingByPatient.size
   const returningCount = patients.filter((p) => p.patient_type === 'returning').length
@@ -157,6 +181,15 @@ export default function Patients() {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          {selectedPatient && (
+            <button
+              type="button"
+              onClick={() => setSelectedPatientId(null)}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+            >
+              <ArrowLeft className="h-4 w-4" /> Back to directory
+            </button>
+          )}
           {bhwRole && (
             <button
               type="button"
@@ -168,6 +201,33 @@ export default function Patients() {
           )}
         </div>
       </div>
+
+      {/* Selected Patient Profile Card (Maria Santos Style) */}
+      {selectedPatient && (
+        <PatientProfileCard
+          patient={selectedPatient}
+          visits={selectedVisits}
+          latestVitalsVisit={latestVitalsVisit}
+          waitingVisit={waitingByPatient.get(selectedPatient.patient_id) || null}
+          bhwRole={bhwRole}
+          nurseRole={nurseRole}
+          doctorRole={doctorRole}
+          onEdit={() => setEditPatientTarget(selectedPatient)}
+          onQueue={() => setQueueTarget(selectedPatient)}
+          onAddVitals={() =>
+            setVitalsTarget({
+              patient: selectedPatient,
+              visit: waitingByPatient.get(selectedPatient.patient_id) || null,
+            })
+          }
+          onAddDiagnosis={() =>
+            setDiagnosisTarget({
+              patient: selectedPatient,
+              visit: waitingByPatient.get(selectedPatient.patient_id) || null,
+            })
+          }
+        />
+      )}
 
       {/* Summary Strip */}
       <div className="grid gap-4 sm:grid-cols-3">
@@ -256,9 +316,15 @@ export default function Patients() {
                 const waitingVisit = waitingByPatient.get(p.patient_id)
                 const history = visitsByPatient.get(p.patient_id) || []
                 const isPrior = history.length > 0 || p.patient_type === 'returning'
+                const isSelected = selectedPatientId === p.patient_id
 
                 return (
-                  <tr key={p.patient_id} className="transition hover:bg-indigo-50/40">
+                  <tr
+                    key={p.patient_id}
+                    className={`transition hover:bg-indigo-50/40 ${
+                      isSelected ? 'bg-indigo-50/60' : ''
+                    }`}
+                  >
                     <td className="px-5 py-3.5">
                       <button
                         type="button"
@@ -326,7 +392,7 @@ export default function Patients() {
                           onClick={() => setSelectedPatientId(p.patient_id)}
                           className="rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
                         >
-                          Records
+                          View profile
                         </button>
 
                         {bhwRole && (
@@ -369,9 +435,9 @@ export default function Patients() {
                             onClick={() =>
                               setVitalsTarget({ patient: p, visit: waitingVisit || null })
                             }
-                            className="inline-flex items-center gap-1 rounded-xl bg-teal-700 px-2.5 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
+                            className="inline-flex items-center gap-1 rounded-xl bg-indigo-deep px-2.5 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
                           >
-                            <Activity className="h-3.5 w-3.5" /> Record vitals
+                            <Thermometer className="h-3.5 w-3.5" /> Add vitals
                           </button>
                         )}
 
@@ -442,7 +508,7 @@ export default function Patients() {
         />
       )}
 
-      {/* Record Vitals Modal (Nurse) */}
+      {/* Add Vitals Modal (Nurse) */}
       {nurseRole && vitalsTarget && (
         <RecordVitalsModal
           patient={vitalsTarget.patient}
@@ -472,16 +538,212 @@ export default function Patients() {
           }}
         />
       )}
-
-      {/* Patient Visit History Drawer / Modal */}
-      {selectedPatient && (
-        <PatientHistoryModal
-          patient={selectedPatient}
-          visits={selectedVisits}
-          onClose={() => setSelectedPatientId(null)}
-        />
-      )}
     </div>
+  )
+}
+
+function PatientProfileCard({
+  patient,
+  visits,
+  latestVitalsVisit,
+  waitingVisit,
+  bhwRole,
+  nurseRole,
+  doctorRole,
+  onEdit,
+  onQueue,
+  onAddVitals,
+  onAddDiagnosis,
+}) {
+  const fullName = `${patient.first_name || ''} ${patient.last_name || ''}`.trim()
+  const isPrior = visits.length > 0 || patient.patient_type === 'returning'
+  const vit = latestVitalsVisit?.vitals_json || {}
+  const vitalsDate = latestVitalsVisit?.visit_date || latestVitalsVisit?.queued_at
+
+  const detailRows = [
+    { label: 'GENDER', value: patient.gender || '—' },
+    { label: 'DATE OF BIRTH', value: patient.dob ? fmtDate(patient.dob) : '—' },
+    { label: 'AGE', value: calcAge(patient.dob) },
+    { label: 'CONTACT NUMBER', value: patient.contact_number || '—' },
+    { label: 'ADDRESS', value: patient.address || DEFAULT_ADDRESS },
+  ]
+
+  const vitalChips = [
+    vit.bp && `BP ${vit.bp}`,
+    vit.temp && `Temp ${vit.temp}°C`,
+    vit.weight && `Wt ${vit.weight} kg`,
+    vit.pulse && `Pulse ${vit.pulse} bpm`,
+  ].filter(Boolean)
+
+  return (
+    <section className="rounded-3xl border border-indigo-100/90 bg-white p-6 shadow-xs">
+      {/* Top Identity Row */}
+      <div className="flex flex-wrap items-center justify-between gap-4">
+        <div className="flex items-center gap-4">
+          <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-indigo-deep text-lg font-extrabold text-white shadow-sm">
+            {initials(fullName) || 'PT'}
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h2 className="text-2xl font-extrabold tracking-tight text-indigo-deep">
+                {fullName}
+              </h2>
+              <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-600 ring-1 ring-indigo-100">
+                {isPrior ? 'Returning · Prior History' : 'First-time Patient'}
+              </span>
+              {waitingVisit && (
+                <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
+                  In Queue · {waitingVisit.purpose_of_visit}
+                </span>
+              )}
+            </div>
+            <p className="mt-0.5 font-mono text-xs font-semibold text-indigo-500">
+              {patient.patient_id}
+            </p>
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          {nurseRole && (
+            <button
+              type="button"
+              onClick={onAddVitals}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:brightness-110"
+            >
+              <Thermometer className="h-4 w-4" /> Add vitals
+            </button>
+          )}
+          {doctorRole && (
+            <button
+              type="button"
+              onClick={onAddDiagnosis}
+              className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:brightness-110"
+            >
+              <Stethoscope className="h-4 w-4" /> + Add diagnosis
+            </button>
+          )}
+          {bhwRole && (
+            <>
+              <button
+                type="button"
+                onClick={onQueue}
+                className="inline-flex items-center gap-1.5 rounded-xl bg-indigo-deep px-3.5 py-2 text-xs font-bold text-white shadow-sm transition hover:brightness-110"
+              >
+                <ListPlus className="h-4 w-4" />
+                {waitingVisit ? 'Update queue' : 'Add to queue'}
+              </button>
+              {isPrior && (
+                <button
+                  type="button"
+                  onClick={onEdit}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3.5 py-2 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                >
+                  <Edit3 className="h-3.5 w-3.5" /> Edit details
+                </button>
+              )}
+            </>
+          )}
+        </div>
+      </div>
+
+      {/* Patient Details Stack */}
+      <div className="mt-6 rounded-2xl border border-indigo-100/70 bg-slate-50/40 p-5">
+        <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+          PATIENT DETAILS
+        </p>
+
+        <div className="mt-3.5 space-y-2.5">
+          {detailRows.map((row) => (
+            <div
+              key={row.label}
+              className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200/70 bg-white px-4 py-3 text-sm"
+            >
+              <span className="text-[11px] font-bold uppercase tracking-wider text-slate-400">
+                {row.label}
+              </span>
+              <span className="font-bold text-indigo-deep">{row.value}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+
+      {/* Latest Vitals Strip */}
+      {latestVitalsVisit && vitalChips.length > 0 && (
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200/80 bg-rose-50/60 px-4 py-3">
+          <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-rose-700">
+            <Activity className="h-3.5 w-3.5" />
+            LATEST VITALS ({fmtDate(vitalsDate).toUpperCase()}):
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {vitalChips.map((chip) => (
+              <span
+                key={chip}
+                className="rounded-xl border border-slate-200 bg-white px-3 py-1 text-xs font-bold text-indigo-deep shadow-2xs"
+              >
+                {chip}
+              </span>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {/* Visit & Clinical Encounters Log */}
+      {visits.length > 0 && (
+        <div className="mt-5 border-t border-slate-100 pt-4">
+          <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
+            <UserCheck className="h-3.5 w-3.5 text-indigo-500" /> Visit History ({visits.length})
+          </p>
+          <div className="mt-3 grid gap-2.5 md:grid-cols-2">
+            {visits.map((v) => (
+              <div
+                key={v.visit_id}
+                className="rounded-xl border border-slate-200/80 bg-slate-50/70 p-3 text-xs"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-mono font-bold text-indigo-deep">
+                    {v.visit_id} · {fmtDate(v.visit_date)}
+                  </span>
+                  <span
+                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
+                      v.queue_status === 'done'
+                        ? 'bg-emerald-100 text-emerald-700'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    <CheckCircle2 className="h-3 w-3" /> {v.queue_status || 'waiting'}
+                  </span>
+                </div>
+                <p className="mt-1 font-semibold text-slate-700">
+                  {v.purpose_of_visit}
+                  {v.attending_staff_id ? ` · ${userName(v.attending_staff_id)}` : ''}
+                </p>
+                {v.chief_complaint && (
+                  <p className="mt-1 text-slate-600">
+                    <b>Chief Complaint:</b> {v.chief_complaint}
+                  </p>
+                )}
+                {v.diagnosis && (
+                  <p className="mt-1 text-slate-800">
+                    <b>Diagnosis:</b> {v.diagnosis}
+                  </p>
+                )}
+                {v.clinical_notes && (
+                  <p className="mt-1 text-slate-600">
+                    <b>Clinical Notes:</b> {v.clinical_notes}
+                  </p>
+                )}
+                {v.prescription_notes && (
+                  <p className="mt-1 text-slate-600">
+                    <b>Prescription Notes:</b> {v.prescription_notes}
+                  </p>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+    </section>
   )
 }
 
@@ -839,7 +1101,7 @@ function RecordVitalsModal({ patient, visit, onClose, onSave }) {
   return (
     <Modal open onClose={onClose} width="max-w-lg" label="Record patient vitals">
       <form onSubmit={submit}>
-        <p className="tracked text-[10px] font-bold uppercase text-teal-700">
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-600">
           Nurse · Triage &amp; Vitals
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
@@ -850,19 +1112,19 @@ function RecordVitalsModal({ patient, visit, onClose, onSave }) {
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <div>
             <label className="label">Blood Pressure (BP)</label>
-            <input type="text" className="input" placeholder="e.g., 120/80 mmHg" value={f.bp} onChange={set('bp')} />
+            <input type="text" className="input" placeholder="e.g., 130/85" value={f.bp} onChange={set('bp')} />
           </div>
           <div>
             <label className="label">Temperature (°C)</label>
-            <input type="text" className="input" placeholder="e.g., 36.8" value={f.temp} onChange={set('temp')} />
+            <input type="text" className="input" placeholder="e.g., 36.7" value={f.temp} onChange={set('temp')} />
           </div>
           <div>
             <label className="label">Pulse Rate (bpm)</label>
-            <input type="text" className="input" placeholder="e.g., 78" value={f.pulse} onChange={set('pulse')} />
+            <input type="text" className="input" placeholder="e.g., 80" value={f.pulse} onChange={set('pulse')} />
           </div>
           <div>
             <label className="label">Weight (kg)</label>
-            <input type="text" className="input" placeholder="e.g., 54" value={f.weight} onChange={set('weight')} />
+            <input type="text" className="input" placeholder="e.g., 59" value={f.weight} onChange={set('weight')} />
           </div>
           <div className="sm:col-span-2">
             <label className="label">Chief Complaint</label>
@@ -971,112 +1233,4 @@ function DiagnosisModal({ patient, visit, onClose, onSave }) {
     </Modal>
   )
 }
-
-function PatientHistoryModal({ patient, visits, onClose }) {
-  return (
-    <Modal open onClose={onClose} width="max-w-2xl" label="Patient visit history">
-      <div>
-        <div className="flex items-start justify-between gap-3">
-          <div>
-            <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-              Patient Record &amp; Visit History
-            </p>
-            <h2 className="mt-1 text-2xl font-extrabold text-indigo-deep">
-              {patient.first_name} {patient.last_name}
-            </h2>
-            <p className="font-mono text-xs text-slate-400">
-              {patient.patient_id} · {patient.gender || '—'} · DOB {patient.dob ? fmtDate(patient.dob) : '—'}
-            </p>
-          </div>
-          <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-700">
-            <UserCheck className="h-3.5 w-3.5" /> {visits.length} encounter(s)
-          </span>
-        </div>
-
-        <p className="mt-2 text-xs text-slate-500">
-          Address: <b>{patient.address || DEFAULT_ADDRESS}</b>
-          {patient.contact_number ? ` · Contact: ${patient.contact_number}` : ''}
-        </p>
-
-        <div className="mt-4 max-h-96 space-y-3 overflow-y-auto pr-1">
-          {visits.map((v) => {
-            const vit = v.vitals_json || {}
-            return (
-              <div
-                key={v.visit_id}
-                className="rounded-xl border border-slate-200/90 bg-slate-50/60 p-3.5 text-xs"
-              >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="font-mono font-bold text-indigo-deep">
-                    {v.visit_id} · {fmtDate(v.visit_date)}
-                  </span>
-                  <span
-                    className={`inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[10px] font-bold uppercase ${
-                      v.queue_status === 'done'
-                        ? 'bg-emerald-100 text-emerald-700'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    <CheckCircle2 className="h-3 w-3" /> {v.queue_status || 'waiting'}
-                  </span>
-                </div>
-
-                <p className="mt-1.5 font-semibold text-slate-700">
-                  {v.purpose_of_visit}
-                  {v.attending_staff_id ? ` · Staff: ${userName(v.attending_staff_id)}` : ''}
-                </p>
-
-                {(vit.bp || vit.temp || vit.pulse || vit.weight) && (
-                  <p className="mt-1 flex items-center gap-1 text-slate-600">
-                    <FileText className="h-3.5 w-3.5 text-slate-400" />
-                    Vitals: {[
-                      vit.bp && `BP ${vit.bp}`,
-                      vit.temp && `Temp ${vit.temp}°C`,
-                      vit.pulse && `Pulse ${vit.pulse} bpm`,
-                      vit.weight && `Weight ${vit.weight} kg`,
-                    ]
-                      .filter(Boolean)
-                      .join(' · ')}
-                  </p>
-                )}
-
-                {v.chief_complaint && (
-                  <p className="mt-1 text-slate-600">
-                    <b>Chief Complaint:</b> {v.chief_complaint}
-                  </p>
-                )}
-                {v.diagnosis && (
-                  <p className="mt-1 text-slate-800">
-                    <b>Diagnosis:</b> {v.diagnosis}
-                  </p>
-                )}
-                {v.clinical_notes && (
-                  <p className="mt-1 text-slate-600">
-                    <b>Clinical Notes:</b> {v.clinical_notes}
-                  </p>
-                )}
-                {v.prescription_notes && (
-                  <p className="mt-1 text-slate-600">
-                    <b>Prescription Notes:</b> {v.prescription_notes}
-                  </p>
-                )}
-              </div>
-            )
-          })}
-
-          {visits.length === 0 && (
-            <p className="rounded-xl border border-dashed border-slate-200 p-6 text-center text-sm text-slate-500">
-              No visits recorded for this patient yet.
-            </p>
-          )}
-        </div>
-
-        <div className="mt-5 flex justify-end">
-          <button type="button" onClick={onClose} className="btn-dark py-2">
-            Close
-          </button>
-        </div>
-      </div>
-    </Modal>
-  )
-}
+```[cite: 5, 6]
