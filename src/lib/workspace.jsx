@@ -247,7 +247,6 @@ export function WorkspaceProvider({ children }) {
   const canAccessDashboard = !!user && !isClerk(user)
   const canAccessPatients =
     !!user && (isBhw(user) || isNurse(user) || isDoctor(user) || (!isClerk(user) && !isController(user)))
-  // BHW only handles patient registration/queue and cannot access Inventory
   const canAccessInventory = !!user && !isBhw(user) && !isController(user)
   const canAccessSync = !!user && isController(user)
 
@@ -268,6 +267,7 @@ export function WorkspaceProvider({ children }) {
     setSyncLog((l) => [{ id: uuid(), at: new Date(), kind, message }, ...l].slice(0, 40))
   const status = () => (isOnline ? 'synced' : 'pending')
 
+  // BHW registers a new patient -> always 'first_time' until they have visits
   const registerPatient = (data) => {
     const temp = !isOnline
     let patient_id
@@ -286,7 +286,7 @@ export function WorkspaceProvider({ children }) {
       last_name: (data?.last_name || '').trim(),
       dob: data?.dob || '',
       gender: data?.gender || '',
-      patient_type: data?.patient_type || 'first_time',
+      patient_type: 'first_time',
       address: data?.address?.trim() || DEFAULT_ADDRESS,
       contact_number: data?.contact_number?.trim() || '',
       created_at: now,
@@ -305,8 +305,7 @@ export function WorkspaceProvider({ children }) {
     const target = patients.find((p) => p.patient_id === patient_id)
     if (!target) return null
     const hasHistory = visits.some((v) => v.patient_id === patient_id)
-    const isPriorPatient = hasHistory || target.patient_type === 'returning'
-    if (!isPriorPatient) return null
+    if (!hasHistory) return null
 
     const now = new Date().toISOString()
     const updated = {
@@ -388,7 +387,6 @@ export function WorkspaceProvider({ children }) {
     )
   }
 
-  // Administrative Clerk dispenses medicine using FEFO allocation
   const dispense = useCallback(
     ({
       supply_id,
@@ -499,6 +497,11 @@ export function WorkspaceProvider({ children }) {
         sync_status: status(),
       }
       setVisits((prev) => prev.map((v) => (v.visit_id === existingWaiting.visit_id ? updated : v)))
+      setPatients((prev) =>
+        prev.map((p) =>
+          p.patient_id === patient_id ? { ...p, patient_type: 'returning' } : p,
+        ),
+      )
       if (!isOnline) log('pending', `Vitals updated offline for ${patient_id}`)
       return updated
     }
@@ -540,7 +543,6 @@ export function WorkspaceProvider({ children }) {
     return visit
   }
 
-  // Doctor updates diagnosis, clinical notes, and prescription notes (no medicine dispensing)
   const updateVisit = (visit_id, data, markDone = false) => {
     if (isNurse(user) || isClerk(user)) return null
 
@@ -568,10 +570,14 @@ export function WorkspaceProvider({ children }) {
     }
 
     setVisits((prev) => prev.map((v) => (v.visit_id === visit_id ? updated : v)))
+    setPatients((prev) =>
+      prev.map((p) =>
+        p.patient_id === target.patient_id ? { ...p, patient_type: 'returning' } : p,
+      ),
+    )
     return updated
   }
 
-  // Doctor records a new diagnosis encounter (preserves prior encounters in history)
   const addVisit = (patient_id, data) => {
     if (isNurse(user) || isClerk(user)) return null
 
@@ -602,8 +608,7 @@ export function WorkspaceProvider({ children }) {
       sync_status: status(),
     }
 
-    const nextVisits = [visit, ...visits]
-    setVisits(nextVisits)
+    setVisits((prev) => [visit, ...prev])
     setPatients((prev) =>
       prev.map((p) =>
         p.patient_id === patient_id
