@@ -7,11 +7,9 @@ import {
   ClipboardList,
   Clock,
   Edit3,
-  FileText,
   ListPlus,
   Search,
   Stethoscope,
-  Thermometer,
   Trash2,
   UserCheck,
   UserPlus,
@@ -74,6 +72,10 @@ const calcAge = (dob) => {
 const hasAnyVitals = (vit = {}) =>
   Boolean(vit.bp || vit.temp || vit.pulse || vit.weight || vit.rr || vit.spo2)
 
+// Only patients with existing visits are 'returning'; new BHW registrations without visits are 'first_time'
+const getEffectivePatientType = (patientVisits = []) =>
+  patientVisits.length > 0 ? 'returning' : 'first_time'
+
 export default function Patients() {
   const {
     user,
@@ -93,9 +95,9 @@ export default function Patients() {
   const nurseRole = isNurse(user)
   const doctorRole = isDoctor(user)
 
-  const [view, setView] = useState('all') // 'all' | 'queue'
+  const [view, setView] = useState('all')
   const [q, setQ] = useState('')
-  const [typeFilter, setTypeFilter] = useState('all') // 'all' | 'first_time' | 'returning'
+  const [typeFilter, setTypeFilter] = useState('all')
   const [selectedPatientId, setSelectedPatientId] = useState(null)
 
   const [registerOpen, setRegisterOpen] = useState(false)
@@ -129,7 +131,10 @@ export default function Patients() {
     return patients.filter((p) => {
       const waitingVisit = waitingByPatient.get(p.patient_id)
       if (view === 'queue' && !waitingVisit) return false
-      if (typeFilter !== 'all' && p.patient_type !== typeFilter) return false
+
+      const history = visitsByPatient.get(p.patient_id) || []
+      const effectiveType = getEffectivePatientType(history)
+      if (typeFilter !== 'all' && effectiveType !== typeFilter) return false
 
       if (!term) return true
       const fullName = `${p.first_name || ''} ${p.last_name || ''}`.toLowerCase()
@@ -140,7 +145,7 @@ export default function Patients() {
         (p.contact_number || '').toLowerCase().includes(term)
       )
     })
-  }, [patients, q, typeFilter, view, waitingByPatient])
+  }, [patients, q, typeFilter, view, waitingByPatient, visitsByPatient])
 
   const selectedPatient = useMemo(
     () => patients.find((p) => p.patient_id === selectedPatientId) || null,
@@ -162,11 +167,12 @@ export default function Patients() {
   )
 
   const waitingCount = waitingByPatient.size
-  const returningCount = patients.filter((p) => p.patient_type === 'returning').length
+  const returningCount = patients.filter(
+    (p) => getEffectivePatientType(visitsByPatient.get(p.patient_id) || []) === 'returning',
+  ).length
 
   return (
     <div className="rise space-y-6">
-      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="tracked text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
@@ -202,7 +208,6 @@ export default function Patients() {
         </div>
       </div>
 
-      {/* Selected Patient Profile Card (Maria Santos Style) */}
       {selectedPatient && (
         <PatientProfileCard
           patient={selectedPatient}
@@ -229,7 +234,6 @@ export default function Patients() {
         />
       )}
 
-      {/* Summary Strip */}
       <div className="grid gap-4 sm:grid-cols-3">
         <div className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-xs">
           <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Total Patients</p>
@@ -250,7 +254,6 @@ export default function Patients() {
         </div>
       </div>
 
-      {/* View Switcher & Search Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-xs">
         <div className="inline-flex rounded-xl bg-slate-100 p-1 text-xs font-bold">
           <button
@@ -298,7 +301,6 @@ export default function Patients() {
         </div>
       </div>
 
-      {/* Patient Directory / Queue Table */}
       <section className="overflow-hidden rounded-2xl border border-indigo-100 bg-white shadow-xs">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-sm">
@@ -315,7 +317,8 @@ export default function Patients() {
               {filteredPatients.map((p) => {
                 const waitingVisit = waitingByPatient.get(p.patient_id)
                 const history = visitsByPatient.get(p.patient_id) || []
-                const isPrior = history.length > 0 || p.patient_type === 'returning'
+                const effectiveType = getEffectivePatientType(history)
+                const isReturning = effectiveType === 'returning'
                 const isSelected = selectedPatientId === p.patient_id
 
                 return (
@@ -349,12 +352,12 @@ export default function Patients() {
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span
                           className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
-                            p.patient_type === 'returning'
+                            isReturning
                               ? 'bg-indigo-100 text-indigo-700'
                               : 'bg-slate-100 text-slate-700'
                           }`}
                         >
-                          {p.patient_type === 'returning' ? 'Returning' : 'First-time'}
+                          {isReturning ? 'Returning' : 'First-time'}
                         </span>
                         <span
                           className={`rounded-full px-2 py-0.5 text-[10px] font-bold uppercase ${
@@ -406,7 +409,7 @@ export default function Patients() {
                               {waitingVisit ? 'Update queue' : 'Queue'}
                             </button>
 
-                            {isPrior && (
+                            {isReturning && (
                               <button
                                 type="button"
                                 onClick={() => setEditPatientTarget(p)}
@@ -437,7 +440,7 @@ export default function Patients() {
                             }
                             className="inline-flex items-center gap-1 rounded-xl bg-indigo-deep px-2.5 py-1.5 text-xs font-bold text-white transition hover:brightness-110"
                           >
-                            <Thermometer className="h-3.5 w-3.5" /> Add vitals
+                            <Activity className="h-3.5 w-3.5" /> Add vitals
                           </button>
                         )}
 
@@ -470,7 +473,6 @@ export default function Patients() {
         </div>
       </section>
 
-      {/* Register Patient Modal (BHW) */}
       {bhwRole && registerOpen && (
         <RegisterPatientModal
           patients={patients}
@@ -483,7 +485,6 @@ export default function Patients() {
         />
       )}
 
-      {/* Edit Prior Patient Details Modal (BHW) */}
       {bhwRole && editPatientTarget && (
         <EditPatientModal
           patient={editPatientTarget}
@@ -495,7 +496,6 @@ export default function Patients() {
         />
       )}
 
-      {/* Enqueue / Quick Template Modal (BHW) */}
       {bhwRole && queueTarget && (
         <QueuePatientModal
           patient={queueTarget}
@@ -508,7 +508,6 @@ export default function Patients() {
         />
       )}
 
-      {/* Add Vitals Modal (Nurse) */}
       {nurseRole && vitalsTarget && (
         <RecordVitalsModal
           patient={vitalsTarget.patient}
@@ -522,7 +521,6 @@ export default function Patients() {
         />
       )}
 
-      {/* Clinical Diagnosis Modal (Doctor) */}
       {doctorRole && diagnosisTarget && (
         <DiagnosisModal
           patient={diagnosisTarget.patient}
@@ -556,7 +554,7 @@ function PatientProfileCard({
   onAddDiagnosis,
 }) {
   const fullName = `${patient.first_name || ''} ${patient.last_name || ''}`.trim()
-  const isPrior = visits.length > 0 || patient.patient_type === 'returning'
+  const isReturning = getEffectivePatientType(visits) === 'returning'
   const vit = latestVitalsVisit?.vitals_json || {}
   const vitalsDate = latestVitalsVisit?.visit_date || latestVitalsVisit?.queued_at
 
@@ -577,7 +575,6 @@ function PatientProfileCard({
 
   return (
     <section className="rounded-3xl border border-indigo-100/90 bg-white p-6 shadow-xs">
-      {/* Top Identity Row */}
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-4">
           <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-indigo-deep text-lg font-extrabold text-white shadow-sm">
@@ -589,7 +586,7 @@ function PatientProfileCard({
                 {fullName}
               </h2>
               <span className="rounded-full bg-indigo-50 px-3 py-1 text-xs font-bold text-indigo-600 ring-1 ring-indigo-100">
-                {isPrior ? 'Returning · Prior History' : 'First-time Patient'}
+                {isReturning ? 'Returning · Prior History' : 'First-time'}
               </span>
               {waitingVisit && (
                 <span className="rounded-full bg-amber-100 px-3 py-1 text-xs font-bold text-amber-800">
@@ -610,7 +607,7 @@ function PatientProfileCard({
               onClick={onAddVitals}
               className="inline-flex items-center gap-2 rounded-xl bg-indigo-deep px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:brightness-110"
             >
-              <Thermometer className="h-4 w-4" /> Add vitals
+              <Activity className="h-4 w-4" /> Add vitals
             </button>
           )}
           {doctorRole && (
@@ -632,7 +629,7 @@ function PatientProfileCard({
                 <ListPlus className="h-4 w-4" />
                 {waitingVisit ? 'Update queue' : 'Add to queue'}
               </button>
-              {isPrior && (
+              {isReturning && (
                 <button
                   type="button"
                   onClick={onEdit}
@@ -646,7 +643,6 @@ function PatientProfileCard({
         </div>
       </div>
 
-      {/* Patient Details Stack */}
       <div className="mt-6 rounded-2xl border border-indigo-100/70 bg-slate-50/40 p-5">
         <p className="text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
           PATIENT DETAILS
@@ -667,7 +663,6 @@ function PatientProfileCard({
         </div>
       </div>
 
-      {/* Latest Vitals Strip */}
       {latestVitalsVisit && vitalChips.length > 0 && (
         <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-rose-200/80 bg-rose-50/60 px-4 py-3">
           <div className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-rose-700">
@@ -688,7 +683,6 @@ function PatientProfileCard({
         </div>
       )}
 
-      {/* Visit & Clinical Encounters Log */}
       {visits.length > 0 && (
         <div className="mt-5 border-t border-slate-100 pt-4">
           <p className="inline-flex items-center gap-1.5 text-[11px] font-extrabold uppercase tracking-wider text-slate-400">
@@ -753,7 +747,6 @@ function RegisterPatientModal({ patients, onClose, onRegister }) {
     last_name: '',
     dob: '',
     gender: 'Female',
-    patient_type: 'first_time',
     address: DEFAULT_ADDRESS,
     contact_number: '',
   })
@@ -773,7 +766,7 @@ function RegisterPatientModal({ patients, onClose, onRegister }) {
   const submit = (e) => {
     e.preventDefault()
     if (!f.first_name.trim() || !f.last_name.trim()) return
-    onRegister(f)
+    onRegister({ ...f, patient_type: 'first_time' })
   }
 
   return (
@@ -784,7 +777,7 @@ function RegisterPatientModal({ patients, onClose, onRegister }) {
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">Register Patient</h2>
         <p className="text-sm text-slate-500">
-          Creates a patient record (or offline `TMP-` ID when offline).
+          New registrations start as <b>First-time</b> until they have a recorded visit.
         </p>
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
@@ -827,14 +820,6 @@ function RegisterPatientModal({ patients, onClose, onRegister }) {
           </div>
 
           <div>
-            <label className="label">Patient Type</label>
-            <select className="input" value={f.patient_type} onChange={set('patient_type')}>
-              <option value="first_time">First-time</option>
-              <option value="returning">Returning</option>
-            </select>
-          </div>
-
-          <div>
             <label className="label">Contact Number</label>
             <input
               type="text"
@@ -845,7 +830,7 @@ function RegisterPatientModal({ patients, onClose, onRegister }) {
             />
           </div>
 
-          <div className="sm:col-span-2">
+          <div>
             <label className="label">Address / Purok</label>
             <input
               type="text"
@@ -920,7 +905,7 @@ function EditPatientModal({ patient, onClose, onSave }) {
     <Modal open onClose={onClose} width="max-w-lg" label="Edit patient details">
       <form onSubmit={submit}>
         <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
-          Barangay Health Worker · Edit Prior Patient
+          Barangay Health Worker · Edit Returning Patient
         </p>
         <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
           Edit · {patient.first_name} {patient.last_name}
@@ -1233,4 +1218,3 @@ function DiagnosisModal({ patient, visit, onClose, onSave }) {
     </Modal>
   )
 }
-```[cite: 5, 6]
