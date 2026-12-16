@@ -643,6 +643,7 @@ export function WorkspaceProvider({ children }) {
   const receiveBatch = ({
     supply_id,
     item_name,
+    category,
     medicine_type,
     dosage_form,
     unit,
@@ -652,6 +653,7 @@ export function WorkspaceProvider({ children }) {
   }) => {
     if (!isClerk(user)) return null
 
+    const resolvedCategory = (category || medicine_type || 'Medicine').trim()
     const trimmedName = (item_name || '').trim()
     const matchedSupply =
       supplies.find((s) => s.supply_id === supply_id) ||
@@ -671,19 +673,19 @@ export function WorkspaceProvider({ children }) {
           {
             supply_id: resolvedSupplyId,
             item_name: trimmedName,
-            category: medicine_type || 'Uncategorized',
+            category: resolvedCategory,
             dosage_form: dosage_form || '',
             unit: unit || 'unit',
             reorder_level: 10,
           },
         ]
       }
-      if (matchedSupply && (medicine_type || dosage_form)) {
+      if (matchedSupply && (resolvedCategory || dosage_form)) {
         return prev.map((s) =>
           s.supply_id === matchedSupply.supply_id
             ? {
                 ...s,
-                category: medicine_type || s.category,
+                category: resolvedCategory || s.category,
                 dosage_form: dosage_form || s.dosage_form,
               }
             : s,
@@ -695,7 +697,7 @@ export function WorkspaceProvider({ children }) {
     const batch = {
       batch_id: `BAT-${uuid().slice(0, 6).toUpperCase()}`,
       supply_id: resolvedSupplyId,
-      medicine_type: medicine_type || matchedSupply?.category || null,
+      medicine_type: resolvedCategory || matchedSupply?.category || null,
       dosage_form: dosage_form || matchedSupply?.dosage_form || null,
       batch_number: (batch_number || '').trim(),
       expiration_date,
@@ -706,6 +708,68 @@ export function WorkspaceProvider({ children }) {
     }
     setBatches((b) => [...b, batch])
     return batch
+  }
+
+  const updateSupply = (supply_id, data) => {
+    if (!isClerk(user)) return null
+    const target = supplies.find((s) => s.supply_id === supply_id)
+    if (!target) return null
+
+    const nextCategory = data?.category?.trim() || target.category || 'General'
+    const updated = {
+      ...target,
+      item_name: data?.item_name?.trim() || target.item_name,
+      category: nextCategory,
+      dosage_form:
+        data?.dosage_form !== undefined ? String(data.dosage_form).trim() : target.dosage_form,
+      unit: data?.unit?.trim() || target.unit || 'unit',
+      reorder_level:
+        data?.reorder_level !== undefined && data?.reorder_level !== ''
+          ? Math.max(0, Number(data.reorder_level))
+          : target.reorder_level,
+    }
+
+    setSupplies((prev) => prev.map((s) => (s.supply_id === supply_id ? updated : s)))
+    return updated
+  }
+
+  const updateBatch = (batch_id, data) => {
+    if (!isClerk(user)) return null
+    const target = batches.find((b) => b.batch_id === batch_id)
+    if (!target) return null
+
+    const nextQty =
+      data?.quantity_on_hand !== undefined && data?.quantity_on_hand !== ''
+        ? Math.max(0, Number(data.quantity_on_hand))
+        : target.quantity_on_hand
+
+    if (nextQty !== target.quantity_on_hand) {
+      seq.current.adjust += 1
+      const adjRow = {
+        adjustment_id: `ADJ-${String(seq.current.adjust).padStart(4, '0')}`,
+        batch_id,
+        previous_qty: target.quantity_on_hand,
+        adjusted_qty: nextQty,
+        reason: data?.reason || 'Batch edit reconciliation',
+        note: (data?.note || '').trim(),
+        adjusted_by: user?.id,
+        adjusted_at: new Date().toISOString(),
+      }
+      setAdjustments((prev) => [adjRow, ...prev])
+    }
+
+    const updated = {
+      ...target,
+      batch_number: data?.batch_number?.trim() || target.batch_number,
+      expiration_date: data?.expiration_date || target.expiration_date,
+      dosage_form:
+        data?.dosage_form !== undefined ? String(data.dosage_form).trim() : target.dosage_form,
+      quantity_on_hand: nextQty,
+      sync_status: status(),
+    }
+
+    setBatches((prev) => prev.map((b) => (b.batch_id === batch_id ? updated : b)))
+    return updated
   }
 
   const adjustStock = ({ batch_id, adjusted_qty, reason, note }) => {
@@ -817,6 +881,8 @@ export function WorkspaceProvider({ children }) {
     markVisitDone,
     markPatientQueueDone,
     receiveBatch,
+    updateSupply,
+    updateBatch,
     dispense,
     adjustStock,
     isOnline,
@@ -852,3 +918,4 @@ export const initials = (name) =>
     .slice(0, 2)
     .join('')
     .toUpperCase()
+```[cite: 5]
