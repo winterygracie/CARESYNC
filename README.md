@@ -1,6 +1,6 @@
 # CareSync
 
-[![Live Demo](https://img.shields.io/badge/demo-caresyncampayon.vercel.app-black)](https://caresyncampayon.vercel.app)
+[![Live Demo](https://img.shields.io/badge/demo-caresyncapp--pink.vercel.app-black)](https://caresyncapp-pink.vercel.app/)
 
 ## Summary
 
