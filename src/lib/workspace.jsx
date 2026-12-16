@@ -232,12 +232,12 @@ export function WorkspaceProvider({ children }) {
           return true
         }
       }
+      if (isBhw(user)) {
+        return PATIENT_PERM.test(perm) && perm !== 'visits.clinical'
+      }
       const rolePerms = PERMISSIONS[user.role]
       if (Array.isArray(rolePerms)) {
         return rolePerms.includes(perm)
-      }
-      if (isBhw(user)) {
-        return PATIENT_PERM.test(perm) && perm !== 'visits.clinical'
       }
       return false
     },
@@ -247,7 +247,8 @@ export function WorkspaceProvider({ children }) {
   const canAccessDashboard = !!user && !isClerk(user)
   const canAccessPatients =
     !!user && (isBhw(user) || isNurse(user) || isDoctor(user) || (!isClerk(user) && !isController(user)))
-  const canAccessInventory = !!user && !isController(user)
+  // BHW only handles patient registration/queue and cannot access Inventory
+  const canAccessInventory = !!user && !isBhw(user) && !isController(user)
   const canAccessSync = !!user && isController(user)
 
   const signIn = useCallback((email) => {
@@ -918,4 +919,3 @@ export const initials = (name) =>
     .slice(0, 2)
     .join('')
     .toUpperCase()
-```[cite: 5]
