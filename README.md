@@ -7,8 +7,8 @@
 CareSync is a web application built with Vite and JavaScript (`96.7%` JavaScript, `2.5%` CSS, `0.8%` HTML). CareSync streamlines health center operations by pairing digital patient registration and queue reduction with an RA 10173-compliant health record database and a real-time staff dashboard tracking appointments and physician availability.
 
 
-- Live Deployment: [caresyncampayon.vercel.app](https://caresyncampayon.vercel.app)
-- Repository: [winterygracie/caresync-draft](https://github.com/winterygracie/caresync-draft)
+- Live Deployment: [caresyncapp-pink.vercel.app](https://caresyncapp-pink.vercel.app/)
+- Repository: [winterygracie/caresync-draft]https://github.com/winterygracie/CARESYNC)
 
 ## Team
 
@@ -35,7 +35,7 @@ CareSync is a web application built with Vite and JavaScript (`96.7%` JavaScript
 1. Clone the repository:
 
 ```
-git clone https://github.com/winterygracie/caresync-draft.git
+git clone https://caresyncapp-pink.vercel.app/.git
 ```
 ```
 cd caresync-draft
