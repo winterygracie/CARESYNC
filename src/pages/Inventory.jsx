@@ -7,6 +7,7 @@ import {
   Clock,
   Layers,
   PackagePlus,
+  Pencil,
   Pill,
   Plus,
   Search,
@@ -43,6 +44,8 @@ export default function Inventory() {
     receiveBatch,
     dispense,
     adjustStock,
+    updateSupply,
+    updateBatch,
   } = useWorkspace()
 
   const today = todayISO()
@@ -55,9 +58,10 @@ export default function Inventory() {
 
   const [receiveOpen, setReceiveOpen] = useState(false)
   const [dispenseForSupply, setDispenseForSupply] = useState(null)
+  const [editSupplyItem, setEditSupplyItem] = useState(null)
+  const [editBatchItem, setEditBatchItem] = useState(null)
   const [adjustForBatch, setAdjustForBatch] = useState(null)
 
-  // Administrative Clerk handles receiving, FEFO dispensing, and stock adjustments
   const clerkRole = isClerk(user)
   const canReceive = clerkRole
   const canAdjust = clerkRole
@@ -85,6 +89,7 @@ export default function Inventory() {
 
       return {
         supply: s,
+        sBatches,
         usableQty,
         expiredQty,
         nextExpiry,
@@ -143,7 +148,6 @@ export default function Inventory() {
 
   return (
     <div className="rise space-y-6">
-      {/* Header */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <p className="tracked text-[11px] font-extrabold uppercase tracking-wider text-indigo-600">
@@ -153,7 +157,7 @@ export default function Inventory() {
             Inventory &amp; Dispensing
           </h1>
           <p className="mt-1 text-slate-500">
-            Track First-Expired, First-Out (FEFO) medicine batches, receive stock, and dispense medicines.
+            Track First-Expired, First-Out (FEFO) medicine batches, receive stock, edit medicines/batches, and dispense medicines.
           </p>
         </div>
 
@@ -170,7 +174,6 @@ export default function Inventory() {
         </div>
       </div>
 
-      {/* KPI Strip */}
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-2xl border border-indigo-100 bg-white p-4 shadow-xs">
           <p className="text-xs font-bold uppercase tracking-wider text-slate-400">Usable Stock Units</p>
@@ -201,7 +204,6 @@ export default function Inventory() {
         </div>
       </div>
 
-      {/* Navigation Tabs + Search & Filter Bar */}
       <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white p-3 shadow-xs">
         <div className="inline-flex flex-wrap rounded-xl bg-slate-100 p-1 text-xs font-bold">
           {[
@@ -286,68 +288,94 @@ export default function Inventory() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredSupplies.map(({ supply: s, usableQty, expiredQty, nextExpiry, reorderLevel, isLowStock, expiringSoonCount, hasPending }) => (
-                  <tr key={s.supply_id} className="transition hover:bg-indigo-50/40">
-                    <td className="px-5 py-3.5">
-                      <p className="font-bold text-indigo-deep">{s.item_name}</p>
-                      <p className="font-mono text-[11px] text-slate-400">{s.supply_id}</p>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs text-slate-600">
-                      <p className="font-semibold text-slate-700">{s.dosage_form || '—'}</p>
-                      <p className="text-slate-400">{s.category || 'General'}</p>
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <span className="text-base font-extrabold text-ink">
-                        {usableQty} <span className="text-xs font-semibold text-slate-500">{s.unit || 'units'}</span>
-                      </span>
-                      <p className="text-[11px] text-slate-400">
-                        Reorder ≤ {reorderLevel}
-                        {expiredQty > 0 ? ` · ${expiredQty} expired` : ''}
-                      </p>
-                    </td>
-                    <td className="px-4 py-3.5 text-xs font-semibold text-slate-700">
-                      {nextExpiry ? fmtDate(nextExpiry) : 'No active batch'}
-                    </td>
-                    <td className="px-4 py-3.5">
-                      <div className="flex flex-wrap gap-1.5">
-                        {isLowStock && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
-                            <AlertTriangle className="h-3 w-3" /> Low stock
+                {filteredSupplies.map(
+                  ({
+                    supply: s,
+                    usableQty,
+                    expiredQty,
+                    nextExpiry,
+                    reorderLevel,
+                    isLowStock,
+                    expiringSoonCount,
+                    hasPending,
+                  }) => (
+                    <tr key={s.supply_id} className="transition hover:bg-indigo-50/40">
+                      <td className="px-5 py-3.5">
+                        <p className="font-bold text-indigo-deep">{s.item_name}</p>
+                        <p className="font-mono text-[11px] text-slate-400">{s.supply_id}</p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs text-slate-600">
+                        <p className="font-semibold text-slate-700">{s.dosage_form || '—'}</p>
+                        <p className="text-slate-400">{s.category || 'General'}</p>
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <span className="text-base font-extrabold text-ink">
+                          {usableQty}{' '}
+                          <span className="text-xs font-semibold text-slate-500">
+                            {s.unit || 'units'}
                           </span>
+                        </span>
+                        <p className="text-[11px] text-slate-400">
+                          Reorder ≤ {reorderLevel}
+                          {expiredQty > 0 ? ` · ${expiredQty} expired` : ''}
+                        </p>
+                      </td>
+                      <td className="px-4 py-3.5 text-xs font-semibold text-slate-700">
+                        {nextExpiry ? fmtDate(nextExpiry) : 'No active batch'}
+                      </td>
+                      <td className="px-4 py-3.5">
+                        <div className="flex flex-wrap gap-1.5">
+                          {isLowStock && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                              <AlertTriangle className="h-3 w-3" /> Low stock
+                            </span>
+                          )}
+                          {expiringSoonCount > 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
+                              <Clock className="h-3 w-3" /> Expiring soon
+                            </span>
+                          )}
+                          {!isLowStock && expiringSoonCount === 0 && (
+                            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
+                              <CheckCircle2 className="h-3 w-3" /> Healthy
+                            </span>
+                          )}
+                          {hasPending && (
+                            <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700 ring-1 ring-amber-200">
+                              Pending sync
+                            </span>
+                          )}
+                        </div>
+                      </td>
+                      <td className="px-5 py-3.5 text-right">
+                        {clerkRole ? (
+                          <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => setEditSupplyItem(s)}
+                              className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                            >
+                              <Pencil className="h-3.5 w-3.5" /> Edit medicine
+                            </button>
+
+                            {canDispense && (
+                              <button
+                                type="button"
+                                disabled={usableQty <= 0}
+                                onClick={() => setDispenseForSupply(s)}
+                                className="inline-flex items-center gap-1 rounded-xl bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
+                              >
+                                <Plus className="h-3.5 w-3.5" /> Dispense (FEFO)
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <span className="text-xs font-medium text-slate-400">View only</span>
                         )}
-                        {expiringSoonCount > 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 text-[11px] font-bold text-amber-800">
-                            <Clock className="h-3 w-3" /> Expiring soon
-                          </span>
-                        )}
-                        {!isLowStock && expiringSoonCount === 0 && (
-                          <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
-                            <CheckCircle2 className="h-3 w-3" /> Healthy
-                          </span>
-                        )}
-                        {hasPending && (
-                          <span className="rounded-full bg-amber-50 px-2 py-0.5 text-[10px] font-bold uppercase text-amber-700 ring-1 ring-amber-200">
-                            Pending sync
-                          </span>
-                        )}
-                      </div>
-                    </td>
-                    <td className="px-5 py-3.5 text-right">
-                      {canDispense ? (
-                        <button
-                          type="button"
-                          disabled={usableQty <= 0}
-                          onClick={() => setDispenseForSupply(s)}
-                          className="inline-flex items-center gap-1 rounded-xl bg-indigo-deep px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-40"
-                        >
-                          <Plus className="h-3.5 w-3.5" /> Dispense (FEFO)
-                        </button>
-                      ) : (
-                        <span className="text-xs font-medium text-slate-400">View only</span>
-                      )}
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  ),
+                )}
 
                 {filteredSupplies.length === 0 && (
                   <tr>
@@ -374,7 +402,7 @@ export default function Inventory() {
                   <th className="px-4 py-3.5">Expiration</th>
                   <th className="px-4 py-3.5">On Hand</th>
                   <th className="px-4 py-3.5">Batch Status</th>
-                  <th className="px-5 py-3.5 text-right">Adjustment</th>
+                  <th className="px-5 py-3.5 text-right">Actions</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -416,13 +444,22 @@ export default function Inventory() {
                         </td>
                         <td className="px-5 py-3.5 text-right">
                           {canAdjust ? (
-                            <button
-                              type="button"
-                              onClick={() => setAdjustForBatch(b)}
-                              className="rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
-                            >
-                              Adjust stock
-                            </button>
+                            <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
+                              <button
+                                type="button"
+                                onClick={() => setEditBatchItem(b)}
+                                className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50"
+                              >
+                                <Pencil className="h-3.5 w-3.5" /> Edit batch
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setAdjustForBatch(b)}
+                                className="rounded-xl border border-indigo-200 bg-indigo-50/70 px-2.5 py-1.5 text-xs font-bold text-indigo-deep transition hover:bg-indigo-100"
+                              >
+                                Adjust stock
+                              </button>
+                            </div>
                           ) : (
                             <span className="text-xs text-slate-400">—</span>
                           )}
@@ -558,6 +595,31 @@ export default function Inventory() {
         />
       )}
 
+      {/* Edit Medicine Modal (Administrative Clerk) */}
+      {canAdjust && editSupplyItem && (
+        <EditMedicineModal
+          supply={editSupplyItem}
+          onClose={() => setEditSupplyItem(null)}
+          onConfirm={(payload) => {
+            updateSupply(editSupplyItem.supply_id, payload)
+            setEditSupplyItem(null)
+          }}
+        />
+      )}
+
+      {/* Edit Batch Modal (Administrative Clerk) */}
+      {canAdjust && editBatchItem && (
+        <EditBatchModal
+          batch={editBatchItem}
+          supply={supplies.find((s) => s.supply_id === editBatchItem.supply_id)}
+          onClose={() => setEditBatchItem(null)}
+          onConfirm={(payload) => {
+            updateBatch(editBatchItem.batch_id, payload)
+            setEditBatchItem(null)
+          }}
+        />
+      )}
+
       {/* FEFO Dispense Modal (Administrative Clerk) */}
       {canDispense && dispenseForSupply && (
         <DispenseFefoModal
@@ -573,7 +635,7 @@ export default function Inventory() {
         />
       )}
 
-      {/* Stock Adjustment Modal */}
+      {/* Dedicated Stock Adjustment Modal */}
       {canAdjust && adjustForBatch && (
         <AdjustStockModal
           batch={adjustForBatch}
@@ -589,11 +651,264 @@ export default function Inventory() {
   )
 }
 
+function EditMedicineModal({ supply, onClose, onConfirm }) {
+  const [f, setF] = useState({
+    item_name: supply.item_name || '',
+    category: supply.category || 'Medicine',
+    dosage_form: supply.dosage_form || '',
+    unit: supply.unit || 'tablet',
+    reorder_level: supply.reorder_level ?? 10,
+  })
+
+  useEffect(() => {
+    setF({
+      item_name: supply.item_name || '',
+      category: supply.category || 'Medicine',
+      dosage_form: supply.dosage_form || '',
+      unit: supply.unit || 'tablet',
+      reorder_level: supply.reorder_level ?? 10,
+    })
+  }, [supply])
+
+  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
+
+  const submit = (e) => {
+    e.preventDefault()
+    if (!f.item_name.trim()) return
+    onConfirm(f)
+  }
+
+  return (
+    <Modal open onClose={onClose} width="max-w-md" label="Edit medicine details">
+      <form onSubmit={submit}>
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          Administrative Clerk · Edit Medicine
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Edit medicine · {supply.supply_id}
+        </h2>
+        <p className="text-sm text-slate-500">
+          Update medicine name, category, dosage form, unit, or reorder level.
+        </p>
+
+        <div className="mt-4 space-y-3">
+          <div>
+            <label className="label">Medicine / Item Name *</label>
+            <input
+              type="text"
+              className="input"
+              value={f.item_name}
+              onChange={set('item_name')}
+              required
+            />
+          </div>
+
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label">Category *</label>
+              <input
+                type="text"
+                list="edit-med-categories"
+                className="input"
+                value={f.category}
+                onChange={set('category')}
+                required
+              />
+              <datalist id="edit-med-categories">
+                <option value="Medicine" />
+                <option value="Vaccine" />
+                <option value="Consumable" />
+                <option value="Medical Supply" />
+              </datalist>
+            </div>
+
+            <div>
+              <label className="label">Dosage Form</label>
+              <input
+                type="text"
+                className="input"
+                placeholder="e.g., Tablet, Capsule, Vial"
+                value={f.dosage_form}
+                onChange={set('dosage_form')}
+              />
+            </div>
+
+            <div>
+              <label className="label">Unit</label>
+              <input
+                type="text"
+                className="input"
+                placeholder="e.g., tablet, capsule, vial"
+                value={f.unit}
+                onChange={set('unit')}
+              />
+            </div>
+
+            <div>
+              <label className="label">Reorder Level</label>
+              <input
+                type="number"
+                min="0"
+                className="input"
+                value={f.reorder_level}
+                onChange={set('reorder_level')}
+              />
+            </div>
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" className="btn-dark py-2">
+            Save medicine
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
+function EditBatchModal({ batch, supply, onClose, onConfirm }) {
+  const [f, setF] = useState({
+    batch_number: batch.batch_number || '',
+    expiration_date: batch.expiration_date || '',
+    dosage_form: batch.dosage_form || '',
+    quantity_on_hand: batch.quantity_on_hand ?? 0,
+    reason: 'Batch edit reconciliation',
+    note: '',
+  })
+
+  useEffect(() => {
+    setF({
+      batch_number: batch.batch_number || '',
+      expiration_date: batch.expiration_date || '',
+      dosage_form: batch.dosage_form || '',
+      quantity_on_hand: batch.quantity_on_hand ?? 0,
+      reason: 'Batch edit reconciliation',
+      note: '',
+    })
+  }, [batch])
+
+  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
+  const qtyChanged = Number(f.quantity_on_hand) !== Number(batch.quantity_on_hand)
+
+  const submit = (e) => {
+    e.preventDefault()
+    if (!f.batch_number.trim() || !f.expiration_date || Number(f.quantity_on_hand) < 0) return
+    onConfirm(f)
+  }
+
+  return (
+    <Modal open onClose={onClose} width="max-w-md" label="Edit batch details">
+      <form onSubmit={submit}>
+        <p className="tracked text-[10px] font-bold uppercase text-indigo-500">
+          Administrative Clerk · Edit Batch
+        </p>
+        <h2 className="mt-1 text-xl font-extrabold text-indigo-deep">
+          Edit batch · {batch.batch_number}
+        </h2>
+        <p className="text-sm text-slate-500">
+          {supply?.item_name || batch.supply_id} ({batch.batch_id})
+        </p>
+
+        <div className="mt-4 space-y-3">
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <label className="label">Batch Number *</label>
+              <input
+                type="text"
+                className="input"
+                value={f.batch_number}
+                onChange={set('batch_number')}
+                required
+              />
+            </div>
+
+            <div>
+              <label className="label">Expiration Date *</label>
+              <input
+                type="date"
+                className="input"
+                value={f.expiration_date}
+                onChange={set('expiration_date')}
+                required
+              />
+            </div>
+
+            <div>
+              <label className="label">Quantity On Hand *</label>
+              <input
+                type="number"
+                min="0"
+                className="input"
+                value={f.quantity_on_hand}
+                onChange={set('quantity_on_hand')}
+                required
+              />
+            </div>
+
+            <div>
+              <label className="label">Dosage Form</label>
+              <input
+                type="text"
+                className="input"
+                placeholder="e.g., Tablet, Capsule"
+                value={f.dosage_form}
+                onChange={set('dosage_form')}
+              />
+            </div>
+          </div>
+
+          {qtyChanged && (
+            <div className="space-y-2.5 rounded-xl border border-amber-200 bg-amber-50/60 p-3">
+              <p className="text-[11px] font-bold text-amber-900">
+                Quantity changed ({batch.quantity_on_hand} → {f.quantity_on_hand}) · Will log to Stock Adjustments
+              </p>
+              <div>
+                <label className="label">Adjustment Reason</label>
+                <select className="input" value={f.reason} onChange={set('reason')}>
+                  <option value="Batch edit reconciliation">Batch edit reconciliation</option>
+                  <option value="Physical count reconciliation">Physical count reconciliation</option>
+                  <option value="Damaged / spoiled stock">Damaged / spoiled stock</option>
+                  <option value="Expired batch removal">Expired batch removal</option>
+                  <option value="Data entry correction">Data entry correction</option>
+                </select>
+              </div>
+              <div>
+                <label className="label">Audit Note</label>
+                <input
+                  type="text"
+                  className="input"
+                  placeholder="Optional remarks..."
+                  value={f.note}
+                  onChange={set('note')}
+                />
+              </div>
+            </div>
+          )}
+        </div>
+
+        <div className="mt-5 flex justify-end gap-2">
+          <button type="button" onClick={onClose} className="btn-ghost">
+            Cancel
+          </button>
+          <button type="submit" className="btn-dark py-2">
+            Save batch
+          </button>
+        </div>
+      </form>
+    </Modal>
+  )
+}
+
 function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
   const [f, setF] = useState({
-    supply_id: supplies[0]?.supply_id || '',
+    supply_id: '',
     item_name: '',
-    medicine_type: '',
+    category: 'Medicine',
+    medicine_type: 'Medicine',
     dosage_form: '',
     unit: 'tablet',
     batch_number: '',
@@ -603,27 +918,50 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
 
   useEffect(() => {
     if (!open) return
-    const first = supplies[0]
     setF({
-      supply_id: first?.supply_id || '',
+      supply_id: '',
       item_name: '',
-      medicine_type: first?.category || '',
-      dosage_form: first?.dosage_form || '',
-      unit: first?.unit || 'tablet',
+      category: 'Medicine',
+      medicine_type: 'Medicine',
+      dosage_form: '',
+      unit: 'tablet',
       batch_number: '',
       expiration_date: '',
       quantity: '',
     })
-  }, [open, supplies])
+  }, [open])
 
   if (!open) return null
 
-  const set = (k) => (e) => setF((prev) => ({ ...prev, [k]: e.target.value }))
+  const set = (k) => (e) => {
+    const val = e.target.value
+    setF((prev) => ({
+      ...prev,
+      [k]: val,
+      ...(k === 'category' ? { medicine_type: val } : {}),
+    }))
+  }
 
   const submit = (e) => {
     e.preventDefault()
-    if (!f.batch_number.trim() || !f.expiration_date || Number(f.quantity) <= 0) return
-    onSubmit(f)
+    if (
+      !f.item_name.trim() ||
+      !f.batch_number.trim() ||
+      !f.expiration_date ||
+      Number(f.quantity) <= 0
+    ) {
+      return
+    }
+    const matched = supplies.find(
+      (s) => s.item_name.toLowerCase() === f.item_name.trim().toLowerCase(),
+    )
+    onSubmit({
+      ...f,
+      supply_id: matched?.supply_id || '',
+      item_name: f.item_name.trim(),
+      category: f.category.trim() || 'Medicine',
+      medicine_type: f.category.trim() || 'Medicine',
+    })
   }
 
   return (
@@ -639,37 +977,50 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
 
         <div className="mt-4 grid gap-3 sm:grid-cols-2">
           <div className="sm:col-span-2">
-            <label className="label">Existing Supply Item</label>
-            <select
+            <label className="label">Medicine / Item Name *</label>
+            <input
+              type="text"
+              list="care-sync-items"
               className="input"
-              value={f.supply_id}
-              onChange={(e) => {
-                const chosen = supplies.find((s) => s.supply_id === e.target.value)
-                setF((prev) => ({
-                  ...prev,
-                  supply_id: e.target.value,
-                  medicine_type: chosen?.category || prev.medicine_type,
-                  dosage_form: chosen?.dosage_form || prev.dosage_form,
-                  unit: chosen?.unit || prev.unit,
-                }))
-              }}
-            >
+              placeholder="e.g., Paracetamol 500 mg or Amoxicillin 500 mg"
+              value={f.item_name}
+              onChange={set('item_name')}
+              required
+            />
+            <datalist id="care-sync-items">
               {supplies.map((s) => (
-                <option key={s.supply_id} value={s.supply_id}>
-                  {s.item_name} ({s.supply_id})
-                </option>
+                <option key={s.supply_id} value={s.item_name} />
               ))}
-            </select>
+            </datalist>
           </div>
 
-          <div className="sm:col-span-2">
-            <label className="label">Or New Item Name (optional)</label>
+          <div>
+            <label className="label">Category *</label>
+            <input
+              type="text"
+              list="care-sync-categories"
+              className="input"
+              placeholder="e.g., Medicine, Vaccine, Consumable"
+              value={f.category}
+              onChange={set('category')}
+              required
+            />
+            <datalist id="care-sync-categories">
+              <option value="Medicine" />
+              <option value="Vaccine" />
+              <option value="Consumable" />
+              <option value="Medical Supply" />
+            </datalist>
+          </div>
+
+          <div>
+            <label className="label">Dosage Form / Unit</label>
             <input
               type="text"
               className="input"
-              placeholder="Leave blank to add batch to selected item above"
-              value={f.item_name}
-              onChange={set('item_name')}
+              placeholder="e.g., Tablet / Capsule / Vial"
+              value={f.dosage_form}
+              onChange={set('dosage_form')}
             />
           </div>
 
@@ -696,7 +1047,7 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
             />
           </div>
 
-          <div>
+          <div className="sm:col-span-2">
             <label className="label">Quantity Received *</label>
             <input
               type="number"
@@ -706,17 +1057,6 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
               value={f.quantity}
               onChange={set('quantity')}
               required
-            />
-          </div>
-
-          <div>
-            <label className="label">Dosage Form / Unit</label>
-            <input
-              type="text"
-              className="input"
-              placeholder="e.g., Tablet / Capsule / Bottle"
-              value={f.dosage_form}
-              onChange={set('dosage_form')}
             />
           </div>
         </div>
