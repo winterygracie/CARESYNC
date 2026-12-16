@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import {AlertTriangle,
+import {
+  AlertTriangle,
   ArrowDownUp,
   CheckCircle2,
   ClipboardCheck,
@@ -25,6 +26,7 @@ import {
 } from '../lib/workspace.jsx'
 
 const EXPIRY_SOON_DAYS = 60
+const CATEGORY_OPTIONS = ['Medicine', 'Vaccine', 'Consumable', 'Medical Supply']
 
 const addDaysISO = (baseISO, days) => {
   const dt = new Date(`${baseISO}T00:00:00`)
@@ -581,7 +583,6 @@ export default function Inventory() {
         </section>
       )}
 
-      {/* Receive Batch Modal */}
       {canReceive && (
         <ReceiveBatchModal
           open={receiveOpen}
@@ -594,7 +595,6 @@ export default function Inventory() {
         />
       )}
 
-      {/* Edit Medicine Modal (Administrative Clerk) */}
       {canAdjust && editSupplyItem && (
         <EditMedicineModal
           supply={editSupplyItem}
@@ -606,7 +606,6 @@ export default function Inventory() {
         />
       )}
 
-      {/* Edit Batch Modal (Administrative Clerk) */}
       {canAdjust && editBatchItem && (
         <EditBatchModal
           batch={editBatchItem}
@@ -619,7 +618,6 @@ export default function Inventory() {
         />
       )}
 
-      {/* FEFO Dispense Modal (Administrative Clerk) */}
       {canDispense && dispenseForSupply && (
         <DispenseFefoModal
           supply={dispenseForSupply}
@@ -634,7 +632,6 @@ export default function Inventory() {
         />
       )}
 
-      {/* Dedicated Stock Adjustment Modal */}
       {canAdjust && adjustForBatch && (
         <AdjustStockModal
           batch={adjustForBatch}
@@ -705,20 +702,16 @@ function EditMedicineModal({ supply, onClose, onConfirm }) {
           <div className="grid gap-3 sm:grid-cols-2">
             <div>
               <label className="label">Category *</label>
-              <input
-                type="text"
-                list="edit-med-categories"
-                className="input"
-                value={f.category}
-                onChange={set('category')}
-                required
-              />
-              <datalist id="edit-med-categories">
-                <option value="Medicine" />
-                <option value="Vaccine" />
-                <option value="Consumable" />
-                <option value="Medical Supply" />
-              </datalist>
+              <select className="input" value={f.category} onChange={set('category')} required>
+                {CATEGORY_OPTIONS.map((opt) => (
+                  <option key={opt} value={opt}>
+                    {opt}
+                  </option>
+                ))}
+                {f.category && !CATEGORY_OPTIONS.includes(f.category) && (
+                  <option value={f.category}>{f.category}</option>
+                )}
+              </select>
             </div>
 
             <div>
@@ -934,11 +927,31 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
 
   const set = (k) => (e) => {
     const val = e.target.value
-    setF((prev) => ({
-      ...prev,
-      [k]: val,
-      ...(k === 'category' ? { medicine_type: val } : {}),
-    }))
+    setF((prev) => {
+      const next = {
+        ...prev,
+        [k]: val,
+        ...(k === 'category' ? { medicine_type: val } : {}),
+      }
+
+      if (k === 'item_name') {
+        const matched = supplies.find(
+          (s) => s.item_name.toLowerCase() === val.trim().toLowerCase(),
+        )
+        if (matched) {
+          const matchedCategory = matched.category || 'Medicine'
+          next.supply_id = matched.supply_id
+          next.category = matchedCategory
+          next.medicine_type = matchedCategory
+          if (matched.dosage_form) next.dosage_form = matched.dosage_form
+          if (matched.unit) next.unit = matched.unit
+        } else {
+          next.supply_id = ''
+        }
+      }
+
+      return next
+    })
   }
 
   const submit = (e) => {
@@ -954,12 +967,13 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
     const matched = supplies.find(
       (s) => s.item_name.toLowerCase() === f.item_name.trim().toLowerCase(),
     )
+    const finalCategory = f.category.trim() || 'Medicine'
     onSubmit({
       ...f,
       supply_id: matched?.supply_id || '',
       item_name: f.item_name.trim(),
-      category: f.category.trim() || 'Medicine',
-      medicine_type: f.category.trim() || 'Medicine',
+      category: finalCategory,
+      medicine_type: finalCategory,
     })
   }
 
@@ -995,21 +1009,16 @@ function ReceiveBatchModal({ open, onClose, supplies, onSubmit }) {
 
           <div>
             <label className="label">Category *</label>
-            <input
-              type="text"
-              list="care-sync-categories"
-              className="input"
-              placeholder="e.g., Medicine, Vaccine, Consumable"
-              value={f.category}
-              onChange={set('category')}
-              required
-            />
-            <datalist id="care-sync-categories">
-              <option value="Medicine" />
-              <option value="Vaccine" />
-              <option value="Consumable" />
-              <option value="Medical Supply" />
-            </datalist>
+            <select className="input" value={f.category} onChange={set('category')} required>
+              {CATEGORY_OPTIONS.map((opt) => (
+                <option key={opt} value={opt}>
+                  {opt}
+                </option>
+              ))}
+              {f.category && !CATEGORY_OPTIONS.includes(f.category) && (
+                <option value={f.category}>{f.category}</option>
+              )}
+            </select>
           </div>
 
           <div>
@@ -1168,7 +1177,10 @@ function DispenseFefoModal({ supply, batches, patients, onClose, onConfirm }) {
             {preview.ok ? (
               <ul className="mt-2 space-y-1">
                 {preview.allocations.map((a) => (
-                  <li key={a.batch.batch_id} className="flex items-center justify-between font-semibold text-slate-700">
+                  <li
+                    key={a.batch.batch_id}
+                    className="flex items-center justify-between font-semibold text-slate-700"
+                  >
                     <span>
                       Batch <b>{a.batch.batch_number}</b> · Exp {fmtDate(a.batch.expiration_date)}
                     </span>
